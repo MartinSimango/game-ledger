@@ -1,3 +1,9 @@
+## [0.6.0](https://github.com/MartinSimango/settlers-counter/compare/v0.5.0...v0.6.0) (2026-12-26)
+
+### Features
+
+* tilt the board to match your seat, and end the game ([4df718e](https://github.com/MartinSimango/settlers-counter/commit/4df718ed1e02d38ad3f4d57faafe1704ae75b4ea))
+
 ## [0.5.0](https://github.com/MartinSimango/settlers-counter/compare/v0.4.0...v0.5.0) (2026-12-26)
 
 ### Features
