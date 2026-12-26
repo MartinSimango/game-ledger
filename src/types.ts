@@ -51,4 +51,6 @@ export interface GameState {
   rollLog: RollEntry[];
   /** When true, settlements may be placed next to other buildings (to mirror the real board). */
   allowDistanceBreak?: boolean;
+  /** Who holds largest army / longest road (player index), set by the game master. */
+  awards?: { largestArmy: number | null; longestRoad: number | null };
 }

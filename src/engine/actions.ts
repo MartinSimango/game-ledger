@@ -101,11 +101,27 @@ export function applyRoll(state: GameState, roll: number): { state: GameState; r
   return { state: next, result };
 }
 
-// ── Undo history ────────────────────────────────────────────────────────────
+// ── Awards ──────────────────────────────────────────────────────────────────
+
+export type AwardKind = 'largestArmy' | 'longestRoad';
+
+/** Give largest army / longest road to a player (or nobody). Only one player holds each. */
+export function setAward(state: GameState, kind: AwardKind, player: number | null): GameState {
+  const current = state.awards?.[kind] ?? null;
+  if (current === player) return state;
+  const next = clone(state);
+  next.awards = { largestArmy: null, longestRoad: null, ...next.awards, [kind]: player };
+  return next;
+}
+
+// ── Undo / redo history ─────────────────────────────────────────────────────
 
 export interface Session {
   state: GameState;
+  /** Earlier states, oldest first. */
   history: GameState[];
+  /** States undone and available to redo, most recent last. Cleared by any new change. */
+  future?: GameState[];
 }
 
 export const MAX_HISTORY = 50;
@@ -113,11 +129,22 @@ export const MAX_HISTORY = 50;
 export function commit(session: Session, next: GameState): Session {
   if (next === session.state) return session;
   const history = [...session.history, session.state].slice(-MAX_HISTORY);
-  return { state: next, history };
+  return { state: next, history, future: [] };
 }
 
 export function undo(session: Session): Session {
   if (session.history.length === 0) return session;
   const history = session.history.slice(0, -1);
-  return { state: session.history[session.history.length - 1], history };
+  const future = [...(session.future ?? []), session.state].slice(-MAX_HISTORY);
+  return { state: session.history[session.history.length - 1], history, future };
 }
+
+export function redo(session: Session): Session {
+  const future = session.future ?? [];
+  if (future.length === 0) return session;
+  const history = [...session.history, session.state].slice(-MAX_HISTORY);
+  return { state: future[future.length - 1], history, future: future.slice(0, -1) };
+}
+
+export const canUndo = (s: Session) => s.history.length > 0;
+export const canRedo = (s: Session) => (s.future?.length ?? 0) > 0;
