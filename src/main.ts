@@ -34,6 +34,7 @@ import {
   terrainPreview,
   type UIState,
 } from './ui/panels';
+import { renderStats } from './ui/stats';
 import { DEFAULT_NAMES, PLAYER_COLORS } from './ui/theme';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
@@ -49,6 +50,8 @@ const ui: UIState = {
   rollSeq: 0,
   notice: null,
   backup: null,
+  view: 'table',
+  rotation: Number(localStorage.getItem('settlers-counter/rotation')) || 0,
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
@@ -56,6 +59,8 @@ const ui: UIState = {
 /** Only auto-focus the keyboard entry on devices with a mouse — avoids popping up phone keyboards. */
 const finePointer = window.matchMedia('(pointer: fine)').matches;
 let freshRoll = false;
+/** Direction of the last rotate tap, so the board animates the right way once. */
+let spin: 'cw' | 'ccw' | null = null;
 
 if (session) ui.mode = mapComplete(session.state) ? 'build' : 'map';
 
@@ -208,12 +213,26 @@ function render() {
   }
   const state = session.state;
   const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
+  const header = `
+    ${renderHeader(session.history.length > 0, renderSyncStatus(sync.status, sync.clients), ui.view)}
+    ${ui.backup ? renderBackupBanner(ui.backup) : ''}`;
+  if (ui.view === 'stats') {
+    root.innerHTML = header + renderStats(state);
+    return;
+  }
+  const seat = ((ui.rotation % 6) + 6) % 6;
   root.innerHTML = `
-    ${renderHeader(session.history.length > 0, renderSyncStatus(sync.status, sync.clients))}
-    ${ui.backup ? renderBackupBanner(ui.backup) : ''}
+    ${header}
     <main class="table ${freshRoll ? 'fresh' : ''} ${ui.mode === 'map' ? 'editing' : ''}">
       <div class="col-board">
-        <div class="board-wrap">${renderBoard(state, { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight })}</div>
+        <div class="board-wrap">
+          ${renderBoard(state, { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight, rotation: ui.rotation })}
+          <div class="board-tools">
+            ${seat ? `<span class="seat">${seat * 60}°</span>` : ''}
+            <button data-action="rotate" data-dir="-1" aria-label="Turn the board anticlockwise" title="Turn anticlockwise">↺</button>
+            <button data-action="rotate" data-dir="1" aria-label="Turn the board clockwise" title="Turn clockwise">↻</button>
+          </div>
+        </div>
         ${renderToolbar(state, ui)}
         ${ui.mode === 'map' ? renderMapEditor(state, ui) : ''}
       </div>
@@ -224,6 +243,10 @@ function render() {
       </div>
     </main>`;
   freshRoll = false;
+  if (spin) {
+    root.querySelector('.board')?.classList.add(`spin-${spin}`);
+    spin = null;
+  }
   if (ui.focus) {
     const input = root.querySelector<HTMLInputElement>(`#kb-${ui.focus}`);
     input?.focus();
@@ -463,6 +486,19 @@ root.addEventListener('click', (e) => {
       persist();
       ui.backup = null;
       ui.result = null;
+      break;
+    }
+
+    case 'view':
+      ui.view = d.view === 'stats' ? 'stats' : 'table';
+      window.scrollTo({ top: 0 });
+      break;
+
+    case 'rotate': {
+      const dir = Number(d.dir) === -1 ? -1 : 1;
+      ui.rotation = (((ui.rotation + dir) % 6) + 6) % 6;
+      localStorage.setItem('settlers-counter/rotation', String(ui.rotation));
+      spin = dir === 1 ? 'cw' : 'ccw';
       break;
     }
 

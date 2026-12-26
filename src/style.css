@@ -442,3 +442,103 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ── View tabs ───────────────────────────────────────── */
+
+.views {
+  display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px;
+  background: rgba(11, 31, 39, 0.55); box-shadow: inset 0 0 0 1px rgba(243, 232, 207, 0.12);
+}
+.views button { border: 0; background: transparent; color: var(--paper); padding: 0.35rem 0.95rem; border-radius: 999px; font-weight: 600; font-size: 0.88rem; }
+.views button.on { background: var(--paper); color: var(--ink); }
+.views button:hover:not(.on) { background: rgba(243, 232, 207, 0.08); }
+
+/* ── Board rotation ──────────────────────────────────── */
+
+.board-wrap { position: relative; }
+.board-tools { position: absolute; top: 0.6rem; right: 0.6rem; display: flex; gap: 0.35rem; z-index: 1; }
+.board-tools button {
+  width: 2.4rem; height: 2.4rem; border-radius: 50%; border: 0;
+  background: rgba(11, 31, 39, 0.65); color: var(--paper); font-size: 1.15rem; line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(243, 232, 207, 0.2);
+  transition: background 0.15s, transform 0.15s;
+}
+.board-tools button:hover { background: rgba(243, 232, 207, 0.18); }
+.board-tools button:active { transform: scale(0.94); }
+.board-tools .seat { align-self: center; font-size: 0.72rem; font-weight: 600; color: rgba(243, 232, 207, 0.7); margin-right: 0.15rem; }
+.board.spin-cw { animation: spin-cw 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.board.spin-ccw { animation: spin-ccw 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes spin-cw { from { transform: rotate(-60deg); opacity: 0.6; } }
+@keyframes spin-ccw { from { transform: rotate(60deg); opacity: 0.6; } }
+
+/* ── Stats view ──────────────────────────────────────── */
+
+.stats-view {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: clamp(1rem, 2vw, 1.75rem);
+  padding: 0 clamp(1rem, 3vw, 2rem) 3rem; max-width: 1500px; margin: 0 auto; align-items: start;
+}
+@media (max-width: 960px) { .stats-view { grid-template-columns: minmax(0, 1fr); } }
+.stat-panel { padding: 1.1rem 1.2rem 1.2rem; animation: rise 0.35s both; }
+.stat-panel + .stat-panel { animation-delay: 60ms; }
+.stat-panel .empty { margin: 0.4rem 0 0; }
+.stat-lede { margin: 0 0 0.8rem; font-size: 0.92rem; }
+.stat-panel .note { font-size: 0.8rem; margin: 0.7rem 0 0; }
+
+.stat-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; margin-bottom: 1.1rem; }
+.stat-tile { display: grid; gap: 0.1rem; padding: 0.6rem 0.75rem; border-radius: 12px; background: #fbf4e2; box-shadow: inset 0 0 0 1px var(--paper-edge); }
+.stat-tile span { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-soft); }
+.stat-tile b { font: 800 1.8rem var(--display); line-height: 1.05; }
+.stat-tile small { font-size: 0.75rem; color: var(--ink-soft); }
+
+/* Frequency chart: one series (bars) + expected marker. Recessive grid, thin marks, 2px gaps. */
+.freq-chart { position: relative; height: 220px; margin: 0 0 0.3rem 1.6rem; }
+.freq-chart .grid { position: absolute; inset: 0 0 1.4rem 0; }
+.grid-line { position: absolute; left: 0; right: 0; bottom: var(--y); border-top: 1px solid rgba(42, 31, 21, 0.09); }
+.grid-line span { position: absolute; left: -1.6rem; width: 1.3rem; text-align: right; transform: translateY(-50%); font-size: 0.68rem; color: var(--ink-soft); }
+.freq-chart .cols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(11, 1fr); gap: 2px; }
+.col { display: grid; grid-template-rows: 1fr 1.4rem; position: relative; outline: none; border-radius: 6px; }
+.col .plot { position: relative; }
+.col .bar {
+  position: absolute; left: 18%; right: 18%; bottom: 0; height: var(--h); min-height: 2px;
+  background: color-mix(in srgb, var(--brass) 75%, #fffaf0); border-radius: 4px 4px 0 0;
+  transition: height 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.col.top .bar { background: var(--brass); }
+.col .expected { position: absolute; left: 8%; right: 8%; bottom: var(--e); border-top: 2px dashed var(--ink); opacity: 0.55; }
+.col .bar-label { position: absolute; left: 0; right: 0; bottom: calc(var(--h) + 2px); text-align: center; font: 800 0.85rem var(--display); }
+.col .x { align-self: end; text-align: center; font: 700 0.85rem var(--display); color: var(--ink-soft); }
+.col .x.hot { color: var(--vermilion); }
+.col:hover, .col:focus-visible { background: rgba(185, 138, 58, 0.1); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; font-size: 0.78rem; color: var(--ink-soft); margin-left: 1.6rem; }
+.legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.key-bar { width: 12px; height: 12px; border-radius: 3px; background: color-mix(in srgb, var(--brass) 75%, #fffaf0); }
+.key-expected { width: 16px; border-top: 2px dashed var(--ink); opacity: 0.55; }
+
+/* Hover / focus tooltips for chart columns and table cells */
+[data-tip] { position: relative; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 5; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  width: max-content; max-width: 220px; white-space: normal; text-align: left;
+  padding: 0.4rem 0.6rem; border-radius: 8px; background: var(--ink); color: var(--paper);
+  font: 500 0.78rem/1.35 var(--ui); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); pointer-events: none;
+}
+.col[data-tip]:hover::after, .col[data-tip]:focus-visible::after { bottom: auto; top: 0.2rem; }
+
+/* Yield heat table: sequential single hue (brass), value printed in each cell */
+.yield-scroll { overflow-x: auto; margin: 0 -0.2rem; padding: 2.2rem 0.2rem 0.2rem; }
+.yield-table { width: 100%; border-collapse: separate; border-spacing: 2px; font-size: 0.88rem; }
+.yield-table th, .yield-table td { padding: 0.4rem 0.3rem; text-align: center; white-space: nowrap; }
+.yield-table thead th { font: 700 0.95rem var(--display); color: var(--ink); }
+.yield-table thead th small { display: block; font: 400 0.6rem var(--ui); letter-spacing: -0.05em; color: var(--ink-soft); line-height: 1; }
+.yield-table thead th.hot, .yield-table thead th.hot small { color: var(--vermilion); }
+.yield-table thead th:first-child, .yield-table tbody th, .yield-table tfoot th { text-align: left; font: 600 0.88rem var(--ui); }
+.yield-table tbody th { display: flex; align-items: center; gap: 0.4rem; }
+.yield-table .cell { border-radius: 6px; font: 700 0.95rem var(--display); background: color-mix(in srgb, var(--brass) calc(var(--a) * 80%), #fffaf0); outline: none; }
+.yield-table .cell.zero { background: transparent; color: rgba(42, 31, 21, 0.25); }
+.yield-table .cell.best { box-shadow: inset 0 0 0 2px var(--ink); }
+.yield-table .cell:focus-visible { box-shadow: inset 0 0 0 2px var(--brass-hi); }
+.yield-table .best-roll { text-align: left; padding-left: 0.7rem; }
+.yield-table .best-roll small { color: var(--ink-soft); }
+.yield-table .per-roll { font: 700 0.9rem var(--display); color: var(--ink-soft); outline: none; }
+.yield-table tfoot td, .yield-table tfoot th { border-top: 1px solid var(--paper-edge); color: var(--ink-soft); font-weight: 600; }
+.yield-table tfoot .best-all { color: var(--ink); font-weight: 800; }

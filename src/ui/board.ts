@@ -1,4 +1,4 @@
-import { buildBoard, HEX_SIZE } from '../board/geometry';
+import { HEX_SIZE, rotateBoard } from '../board/geometry';
 import { violatesDistance } from '../engine/actions';
 import type { GameState } from '../types';
 import { escapeHtml, pips, TERRAIN_STYLE } from './theme';
@@ -10,13 +10,15 @@ export interface BoardView {
   selectedHex: number | null;
   /** Number just rolled — matching hexes glow. */
   highlightRoll: number | null;
+  /** Turn the board by this many 60° steps (per device, display only). */
+  rotation: number;
 }
 
 const SETTLEMENT = 'M-9,8 L9,8 L9,-3 L0,-11 L-9,-3 Z';
 const CITY = 'M-14,9 L14,9 L14,-4 L3,-4 L3,-8 L-5.5,-15 L-14,-8 Z';
 
 export function renderBoard(state: GameState, view: BoardView): string {
-  const geom = buildBoard(state.layout);
+  const geom = rotateBoard(state.layout, view.rotation);
   const { x, y, w, h } = geom.viewBox;
   const vertexMode = view.mode === 'build' || view.mode === 'remove';
   const parts: string[] = [];

@@ -16,6 +16,10 @@ export interface UIState {
   /** Bumped on each roll so the result animation replays. */
   rollSeq: number;
   notice: string | null;
+  /** Which screen this device shows (not synced). */
+  view: 'table' | 'stats';
+  /** Board rotation in 60° steps, so it matches this person's side of the table (not synced). */
+  rotation: number;
   /** Set when a different game from another device replaced this device's game (description of the backup). */
   backup: string | null;
   /** Keyboard map entry: type letters, numbers, or both. */
@@ -97,11 +101,15 @@ export function renderBackupBanner(description: string): string {
   </div>`;
 }
 
-export function renderHeader(canUndo: boolean, syncStatus = ''): string {
+export function renderHeader(canUndo: boolean, syncStatus = '', view: 'table' | 'stats' = 'table'): string {
   return `
   <header class="topbar">
     <h1>Settlers Counter</h1>
     ${syncStatus}
+    <nav class="views" role="tablist" aria-label="Screen">
+      <button class="${view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${view === 'table'}">Table</button>
+      <button class="${view === 'stats' ? 'on' : ''}" data-action="view" data-view="stats" role="tab" aria-selected="${view === 'stats'}">Stats</button>
+    </nav>
     <div class="topbar-actions">
       <button class="btn ghost" data-action="undo" ${canUndo ? '' : 'disabled'} title="Undo last action">↶ Undo</button>
       <button class="btn ghost" data-action="new-game">New game</button>

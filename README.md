@@ -27,6 +27,9 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 
 ![Entering the map in letters-only mode](docs/map-entry.png)
 
+### Board view
+- **Rotate the board** in 60° steps with ↺ / ↻, so it matches your side of the table. The rotation is per device and never synced, so everyone can turn their own screen. Numbers and pieces stay upright.
+
 ### Building
 - Tap a corner to place a **settlement**, tap it again to upgrade it to a **city**. Pieces take their player's colour.
 - **Remove** mode turns a city back into a settlement, then removes the settlement.
@@ -39,6 +42,10 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 - **Rolled number highlighted:** matching tokens turn gold and pulse, the hexes that pay glow, and the rest of the board fades back.
 - **Robber:** a hex with the robber on it pays nothing, and the payout card shows who it blocked. On a 7 you're asked to move the robber.
 - **Roll log:** what each roll paid out, plus a chart of how often each number has come up.
+
+### Stats tab
+- **Most rolled numbers:** a chart of how often each number has come up, with what fair dice would have produced so far, plus totals for rolls, the most rolled number and sevens.
+- **Who gains on each roll:** a grid of what every player would collect on each number with the board as it stands (robber included). Each player's best number is outlined, there's a best number for the whole table, and an average number of cards per dice roll for each player. Hover over or tap a cell for the resource breakdown.
 
 ### Live sync (optional)
 - Run the small sync server on one computer and **every phone, tablet and laptop on your Wi-Fi shares the same game**. A roll tapped on any device shows the payout card on all of them, and so do builds, robber moves and undo.

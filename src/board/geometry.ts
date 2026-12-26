@@ -104,3 +104,51 @@ export function buildBoard(layout: LayoutId): BoardGeom {
   cache.set(layout, geom);
   return geom;
 }
+
+const rotatedCache = new Map<string, BoardGeom>();
+
+/**
+ * The same board turned by `steps` × 60° around its centre, for drawing it from another
+ * player's side of the table. Vertex keys are unchanged (buildings still match); only
+ * positions move, so text and pieces drawn at those positions stay upright.
+ */
+export function rotateBoard(layout: LayoutId, steps: number): BoardGeom {
+  const base = buildBoard(layout);
+  const turns = ((((steps || 0) % 6) + 6) % 6) || 0;
+  if (turns === 0) return base;
+  const cacheKey = `${layout}:${turns}`;
+  const cached = rotatedCache.get(cacheKey);
+  if (cached) return cached;
+
+  const angle = (turns * Math.PI) / 3;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const ox = base.viewBox.x + base.viewBox.w / 2;
+  const oy = base.viewBox.y + base.viewBox.h / 2;
+  const rot = (x: number, y: number): [number, number] => [
+    ox + (x - ox) * cos - (y - oy) * sin,
+    oy + (x - ox) * sin + (y - oy) * cos,
+  ];
+
+  const hexes = base.hexes.map((h) => {
+    const [cx, cy] = rot(h.cx, h.cy);
+    return { ...h, cx, cy, corners: h.corners.map(([x, y]) => rot(x, y)) };
+  });
+  const vertices = base.vertices.map((v) => {
+    const [x, y] = rot(v.x, v.y);
+    return { ...v, x, y };
+  });
+  const xs = vertices.map((v) => v.x);
+  const ys = vertices.map((v) => v.y);
+  const pad = HEX_SIZE * 0.6;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const geom: BoardGeom = {
+    hexes,
+    vertices,
+    vertexByKey: new Map(vertices.map((v) => [v.key, v])),
+    viewBox: { x: minX, y: minY, w: Math.max(...xs) + pad - minX, h: Math.max(...ys) + pad - minY },
+  };
+  rotatedCache.set(cacheKey, geom);
+  return geom;
+}

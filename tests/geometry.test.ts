@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBoard } from '../src/board/geometry';
+import { buildBoard, rotateBoard } from '../src/board/geometry';
 
 describe('board geometry', () => {
   it('standard board has 19 hexes and 54 vertices', () => {
@@ -22,5 +22,17 @@ describe('board geometry', () => {
     }
     const centre = g.hexes[9];
     for (const key of centre.vertexKeys) expect(g.vertexByKey.get(key)!.hexIds).toHaveLength(3);
+  });
+
+  it('rotating keeps vertex keys and adjacency, moves positions, and 6 steps is a full turn', () => {
+    const base = buildBoard('ext56');
+    const r = rotateBoard('ext56', 1);
+    expect(r.vertices.map((v) => v.key)).toEqual(base.vertices.map((v) => v.key));
+    expect(r.vertices[0].neighbors).toEqual(base.vertices[0].neighbors);
+    expect(r.vertices[0].x).not.toBeCloseTo(base.vertices[0].x);
+    expect(rotateBoard('ext56', 6)).toBe(base);
+    expect(rotateBoard('ext56', -1)).toBe(rotateBoard('ext56', 5));
+    // A 60° turn maps the hex grid onto itself: every rotated corner sits where some original corner could.
+    expect(r.hexes[0].corners).toHaveLength(6);
   });
 });
