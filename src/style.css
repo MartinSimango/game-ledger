@@ -137,6 +137,17 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
 .topbar h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em; font-variation-settings: 'SOFT' 100; }
 .topbar h1::before { content: '⬢ '; color: var(--brass-hi); font-size: 0.8em; }
 .topbar-actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.banner {
+  max-width: 1500px; margin: 0 auto 0.9rem; padding: 0.8rem 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem;
+  background: #f7e2c2; color: var(--ink); border-radius: var(--radius);
+  box-shadow: var(--shadow), inset 4px 0 0 var(--brass);
+  width: calc(100% - 2 * clamp(1rem, 3vw, 2rem));
+}
+.banner p { margin: 0; flex: 1 1 22rem; font-size: 0.9rem; line-height: 1.4; }
+.banner-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.banner .btn.ghost { color: var(--ink); border-color: var(--paper-edge); }
+.banner .btn.ghost:hover { background: rgba(42, 31, 21, 0.06); }
 .sync {
   display: inline-flex; align-items: center; gap: 0.4rem;
   font-size: 0.78rem; font-weight: 600; color: rgba(243, 232, 207, 0.75);

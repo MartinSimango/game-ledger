@@ -16,6 +16,8 @@ export interface UIState {
   /** Bumped on each roll so the result animation replays. */
   rollSeq: number;
   notice: string | null;
+  /** Set when a different game from another device replaced this device's game (description of the backup). */
+  backup: string | null;
   /** Keyboard map entry: type letters, numbers, or both. */
   entryFields: EntryFields;
   /** Keyboard map entry: which field to focus after the next render. */
@@ -82,6 +84,17 @@ export function renderSyncStatus(status: 'local' | 'connecting' | 'live', client
     ? 'No sync server here, so the game is saved on this device only.'
     : 'Changes are shared with every device connected to this address.';
   return `<span id="sync-status" class="sync sync-${status}" title="${title}" role="status">${label}</span>`;
+}
+
+export function renderBackupBanner(description: string): string {
+  return `
+  <div class="banner" role="alert">
+    <p><b>Another device's game replaced the one saved here</b> (${escapeHtml(description)}). This device's game has been kept as a backup.</p>
+    <div class="banner-actions">
+      <button class="btn small primary" data-action="restore-backup">Use this device's game for everyone</button>
+      <button class="btn small ghost" data-action="dismiss-backup">Keep the shared game</button>
+    </div>
+  </div>`;
 }
 
 export function renderHeader(canUndo: boolean, syncStatus = ''): string {

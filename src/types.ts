@@ -40,6 +40,8 @@ export interface RollEntry {
 
 export interface GameState {
   version: 1;
+  /** Random id given to each new game, so devices can tell a different game from an update. */
+  gameId?: string;
   layout: LayoutId;
   hexes: HexTile[];
   /** Vertex key (from geometry) → building. */

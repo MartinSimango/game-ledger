@@ -12,6 +12,7 @@ function clone(state: GameState): GameState {
 export function newGame(layout: LayoutId, players: { name: string; color: string }[]): GameState {
   return {
     version: 1,
+    gameId: crypto.randomUUID(),
     layout,
     hexes: Array.from({ length: hexCount(layout) }, (_, id) => ({ id, terrain: null, number: null })),
     buildings: {},

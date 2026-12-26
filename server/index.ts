@@ -22,7 +22,8 @@ const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://settlers:settlers@1
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Set by `npm start` to serve the built app (e.g. "dist"). */
 const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(PROJECT_ROOT, process.env.STATIC_DIR) : undefined;
-const GAME_ID = 'default';
+/** Which game slot to use; tests use their own so they never touch the real game. */
+const GAME_ID = process.env.GAME_ID ?? 'default';
 const MAX_BODY = 5 * 1024 * 1024;
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });

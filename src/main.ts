@@ -17,7 +17,7 @@ import {
 } from './engine/actions';
 import { emptyHand, type ProductionResult } from './engine/production';
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
-import { loadSession, saveSession } from './storage';
+import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
 import { pushSession, startSync, type SyncStatus } from './sync';
 import type { GameState, LayoutId, RollEntry, Terrain } from './types';
 import { type Mode, renderBoard } from './ui/board';
@@ -29,6 +29,7 @@ import {
   renderResult,
   renderSetup,
   renderSyncStatus,
+  renderBackupBanner,
   renderToolbar,
   terrainPreview,
   type UIState,
@@ -47,6 +48,7 @@ const ui: UIState = {
   result: null,
   rollSeq: 0,
   notice: null,
+  backup: null,
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
@@ -106,10 +108,36 @@ function rollResult(entry: RollEntry): ProductionResult {
   return { roll: entry.roll, paid: entry.paid, blocked: entry.blocked ?? entry.paid.map(() => emptyHand()) };
 }
 
+function hasProgress(s: Session): boolean {
+  return Object.keys(s.state.buildings).length > 0 || s.state.rollLog.length > 0;
+}
+
+/** True when `remote` is a different game from `local`, not just a newer version of it. */
+function isDifferentGame(local: Session, remote: Session, startup: boolean): boolean {
+  const a = local.state.gameId;
+  const b = remote.state.gameId;
+  if (a || b) return a !== b;
+  // Games saved before ids existed: on first connect, compare the boards themselves.
+  return startup && JSON.stringify(local.state.hexes) !== JSON.stringify(remote.state.hexes);
+}
+
+function describe(s: Session): string {
+  const st = s.state;
+  const b = Object.keys(st.buildings).length;
+  return `${st.players.length} players, ${st.hexes.length}-hex board, ${b} ${b === 1 ? 'building' : 'buildings'}, ${st.rollLog.length} ${st.rollLog.length === 1 ? 'roll' : 'rolls'}`;
+}
+
 /** Another device changed the game: adopt it, keeping this device's own view (mode, selection). */
-function applyRemote(remote: Session | null, conflict: boolean) {
+function applyRemote(remote: Session | null, conflict: boolean, startup = false) {
   const before = session?.state.rollLog[0];
   const hadGame = session !== null;
+  // Never lose a game silently: if a *different* game replaces one with progress, keep a backup.
+  if (session && remote && hasProgress(session) && isDifferentGame(session, remote, startup)) {
+    saveBackup(session);
+    ui.backup = describe(session);
+  } else if (!remote && session && hasProgress(session)) {
+    saveBackup(session);
+  }
   session = remote;
   saveSession(session);
   if (!session) {
@@ -168,7 +196,7 @@ startSync(session, {
     if (el) el.outerHTML = renderSyncStatus(sync.status, sync.clients);
   },
 }).then((initial) => {
-  if (initial !== session) applyRemote(initial, false);
+  if (initial !== session) applyRemote(initial, false, true);
 });
 
 // ── Render ──────────────────────────────────────────────────────────────────
@@ -182,6 +210,7 @@ function render() {
   const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
   root.innerHTML = `
     ${renderHeader(session.history.length > 0, renderSyncStatus(sync.status, sync.clients))}
+    ${ui.backup ? renderBackupBanner(ui.backup) : ''}
     <main class="table ${freshRoll ? 'fresh' : ''} ${ui.mode === 'map' ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">${renderBoard(state, { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight })}</div>
@@ -423,6 +452,22 @@ root.addEventListener('click', (e) => {
       update(setHexNumber(state, ui.selectedHex, Number(d.num)));
       selectHex(nextIncompleteHex(session.state, ui.selectedHex));
       if (ui.selectedHex === null) ui.notice = 'Map complete — switch to Build to place settlements.';
+      break;
+
+    case 'restore-backup': {
+      const backup = loadBackup();
+      if (!backup) { ui.backup = null; break; }
+      if (!confirm(`Replace the current game with this device's backup (${describe(backup)}) on every connected device?`)) return;
+      // Undo stays available: the game being replaced becomes the previous step.
+      session = { state: backup.state, history: [...backup.history, session.state].slice(-50) };
+      persist();
+      ui.backup = null;
+      ui.result = null;
+      break;
+    }
+
+    case 'dismiss-backup':
+      ui.backup = null;
       break;
 
     case 'entry-mode':

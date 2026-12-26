@@ -88,6 +88,8 @@ Then open `http://<this computer's IP>:5173` on every device on the same Wi-Fi. 
 - Postgres listens on `127.0.0.1:5434` only. Devices talk to the Node server, never to the database directly.
 - There's no login: **anyone on your network who opens the address can change the game.** It's meant for your own Wi-Fi at the table, not the internet.
 - To wipe the shared game, press **New game**, or delete the data with `docker compose down -v`.
+- **Your game is never replaced silently.** If a device receives a *different* game from the one it has saved (say, someone started a new game elsewhere), it keeps its own as a backup and shows a banner with **Use this device's game for everyone**. That can be undone too.
+- To try things out without touching the real game, run a second server on its own game slot, e.g. `npm run build && GAME_ID=test PORT=3099 STATIC_DIR=dist node server/index.ts`, and open port 3099.
 
 ## How it's built
 
