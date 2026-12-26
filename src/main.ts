@@ -1,4 +1,5 @@
 import './style.css';
+import { normalizeDegrees } from './board/geometry';
 import { LAYOUTS } from './board/layouts';
 import {
   applyRoll,
@@ -20,7 +21,7 @@ import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTer
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
 import { pushSession, startSync, type SyncStatus } from './sync';
 import type { GameState, LayoutId, RollEntry, Terrain } from './types';
-import { type Mode, renderBoard } from './ui/board';
+import { type BoardView, type Mode, renderBoard } from './ui/board';
 import {
   renderDicePad,
   renderHeader,
@@ -51,7 +52,7 @@ const ui: UIState = {
   notice: null,
   backup: null,
   view: 'table',
-  rotation: Number(localStorage.getItem('settlers-counter/rotation')) || 0,
+  rotation: loadRotation(),
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
@@ -59,8 +60,29 @@ const ui: UIState = {
 /** Only auto-focus the keyboard entry on devices with a mouse — avoids popping up phone keyboards. */
 const finePointer = window.matchMedia('(pointer: fine)').matches;
 let freshRoll = false;
-/** Direction of the last rotate tap, so the board animates the right way once. */
-let spin: 'cw' | 'ccw' | null = null;
+/** Degrees the board just turned by, so it animates from its old angle once. */
+let spin: number | null = null;
+
+const ROTATE_STEP = 15;
+
+/** Rotation in degrees. Older versions stored 60° steps (0–5) under another key. */
+function loadRotation(): number {
+  const deg = localStorage.getItem('settlers-counter/rotation-deg');
+  if (deg !== null) return normalizeDegrees(Number(deg));
+  return normalizeDegrees((Number(localStorage.getItem('settlers-counter/rotation')) || 0) * 60);
+}
+
+function setRotation(degrees: number) {
+  const next = normalizeDegrees(degrees);
+  let delta = next - ui.rotation;
+  if (delta > 180) delta -= 360;
+  if (delta < -180) delta += 360;
+  if (!delta) return false;
+  ui.rotation = next;
+  spin = delta;
+  localStorage.setItem('settlers-counter/rotation-deg', String(next));
+  return true;
+}
 
 if (session) ui.mode = mapComplete(session.state) ? 'build' : 'map';
 
@@ -220,17 +242,18 @@ function render() {
     root.innerHTML = header + renderStats(state);
     return;
   }
-  const seat = ((ui.rotation % 6) + 6) % 6;
   root.innerHTML = `
     ${header}
     <main class="table ${freshRoll ? 'fresh' : ''} ${ui.mode === 'map' ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">
-          ${renderBoard(state, { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight, rotation: ui.rotation })}
+          ${renderBoard(state, boardView(highlight))}
           <div class="board-tools">
-            ${seat ? `<span class="seat">${seat * 60}°</span>` : ''}
-            <button data-action="rotate" data-dir="-1" aria-label="Turn the board anticlockwise" title="Turn anticlockwise">↺</button>
-            <button data-action="rotate" data-dir="1" aria-label="Turn the board clockwise" title="Turn clockwise">↻</button>
+            <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise" title="Turn ${ROTATE_STEP}° anticlockwise">↺</button>
+            <label class="angle" title="Type an angle and press Enter">
+              <input id="rotation-input" type="number" inputmode="decimal" step="1" value="${ui.rotation}" aria-label="Board rotation in degrees"/><span>°</span>
+            </label>
+            <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise" title="Turn ${ROTATE_STEP}° clockwise">↻</button>
           </div>
         </div>
         ${renderToolbar(state, ui)}
@@ -243,16 +266,38 @@ function render() {
       </div>
     </main>`;
   freshRoll = false;
-  if (spin) {
-    root.querySelector('.board')?.classList.add(`spin-${spin}`);
-    spin = null;
-  }
+  animateSpin();
   if (ui.focus) {
     const input = root.querySelector<HTMLInputElement>(`#kb-${ui.focus}`);
     input?.focus();
     input?.select();
     ui.focus = null;
   }
+}
+
+function boardView(highlight: number | null): BoardView {
+  return { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight, rotation: ui.rotation };
+}
+
+function animateSpin() {
+  if (spin === null) return;
+  const board = root.querySelector<SVGElement>('.board');
+  if (board) {
+    board.style.setProperty('--spin-from', `${-spin}deg`);
+    board.classList.add('spin');
+  }
+  spin = null;
+}
+
+/** Turning the board only redraws the board, so the angle box keeps focus and what's typed in it. */
+function redrawBoard() {
+  const svg = root.querySelector('.board');
+  if (!svg || !session) return render();
+  const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
+  svg.outerHTML = renderBoard(session.state, boardView(highlight));
+  animateSpin();
+  const input = root.querySelector<HTMLInputElement>('#rotation-input');
+  if (input) input.value = String(ui.rotation);
 }
 
 // ── Setup form ──────────────────────────────────────────────────────────────
@@ -273,6 +318,13 @@ function readSetupForm(form: HTMLFormElement) {
 
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLElement;
+  if (el.id === 'rotation-input' && session) {
+    const input = el as HTMLInputElement;
+    const value = Number(input.value);
+    if (input.value.trim() !== '' && Number.isFinite(value) && setRotation(value)) redrawBoard();
+    else input.value = String(ui.rotation); // e.g. 400 when already at 40°
+    return;
+  }
   if (el.dataset.change === 'setup') {
     readSetupForm(el.closest('form')!);
     render();
@@ -353,6 +405,11 @@ function stepHex(state: GameState, from: number, dir: 1 | -1): number {
 
 root.addEventListener('keydown', (e) => {
   const el = e.target as HTMLElement;
+  if (el.id === 'rotation-input' && e.key === 'Enter') {
+    e.preventDefault();
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
   if (!session || ui.selectedHex === null || (el.id !== 'kb-terrain' && el.id !== 'kb-number')) return;
   const inputs = entryInputs();
   const hexId = ui.selectedHex;
@@ -494,13 +551,10 @@ root.addEventListener('click', (e) => {
       window.scrollTo({ top: 0 });
       break;
 
-    case 'rotate': {
-      const dir = Number(d.dir) === -1 ? -1 : 1;
-      ui.rotation = (((ui.rotation + dir) % 6) + 6) % 6;
-      localStorage.setItem('settlers-counter/rotation', String(ui.rotation));
-      spin = dir === 1 ? 'cw' : 'ccw';
-      break;
-    }
+    case 'rotate':
+      setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
+      redrawBoard();
+      return;
 
     case 'dismiss-backup':
       ui.backup = null;

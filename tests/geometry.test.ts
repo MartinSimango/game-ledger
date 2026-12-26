@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBoard, rotateBoard } from '../src/board/geometry';
+import { buildBoard, normalizeDegrees, rotateBoard } from '../src/board/geometry';
 
 describe('board geometry', () => {
   it('standard board has 19 hexes and 54 vertices', () => {
@@ -24,15 +24,26 @@ describe('board geometry', () => {
     for (const key of centre.vertexKeys) expect(g.vertexByKey.get(key)!.hexIds).toHaveLength(3);
   });
 
-  it('rotating keeps vertex keys and adjacency, moves positions, and 6 steps is a full turn', () => {
+  it('rotating by any angle keeps vertex keys and adjacency and moves positions', () => {
     const base = buildBoard('ext56');
-    const r = rotateBoard('ext56', 1);
+    const r = rotateBoard('ext56', 37);
     expect(r.vertices.map((v) => v.key)).toEqual(base.vertices.map((v) => v.key));
     expect(r.vertices[0].neighbors).toEqual(base.vertices[0].neighbors);
     expect(r.vertices[0].x).not.toBeCloseTo(base.vertices[0].x);
-    expect(rotateBoard('ext56', 6)).toBe(base);
-    expect(rotateBoard('ext56', -1)).toBe(rotateBoard('ext56', 5));
-    // A 60° turn maps the hex grid onto itself: every rotated corner sits where some original corner could.
-    expect(r.hexes[0].corners).toHaveLength(6);
+    expect(rotateBoard('ext56', 360)).toBe(base);
+    expect(rotateBoard('ext56', -15)).toBe(rotateBoard('ext56', 345));
+    // Distances between neighbouring corners don't change.
+    const a = r.vertices[0];
+    const b = r.vertexByKey.get(a.neighbors[0])!;
+    const a0 = base.vertices[0];
+    const b0 = base.vertexByKey.get(a0.neighbors[0])!;
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeCloseTo(Math.hypot(a0.x - b0.x, a0.y - b0.y));
+  });
+
+  it('normalises angles', () => {
+    expect(normalizeDegrees(-15)).toBe(345);
+    expect(normalizeDegrees(725)).toBe(5);
+    expect(normalizeDegrees(NaN)).toBe(0);
+    expect(normalizeDegrees(12.345)).toBe(12.3);
   });
 });

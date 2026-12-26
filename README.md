@@ -28,7 +28,7 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 ![Entering the map in letters-only mode](docs/map-entry.png)
 
 ### Board view
-- **Rotate the board** in 60° steps with ↺ / ↻, so it matches your side of the table. The rotation is per device and never synced, so everyone can turn their own screen. Numbers and pieces stay upright.
+- **Rotate the board** to match your side of the table: ↺ / ↻ turn it 15° at a time, or type any angle in the degrees box and press `Enter` (`↑` / `↓` nudge it by 1°). The rotation is per device and never synced, so everyone can turn their own screen. Numbers and pieces stay upright.
 
 ### Building
 - Tap a corner to place a **settlement**, tap it again to upgrade it to a **city**. Pieces take their player's colour.

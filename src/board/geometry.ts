@@ -107,20 +107,26 @@ export function buildBoard(layout: LayoutId): BoardGeom {
 
 const rotatedCache = new Map<string, BoardGeom>();
 
+/** Any angle → 0 ≤ degrees < 360, rounded to 0.1°; NaN/undefined → 0. */
+export function normalizeDegrees(degrees: number): number {
+  const tenths = Math.round((Number(degrees) || 0) * 10);
+  return (((tenths % 3600) + 3600) % 3600) / 10;
+}
+
 /**
- * The same board turned by `steps` × 60° around its centre, for drawing it from another
+ * The same board turned clockwise by `degrees` around its centre, for drawing it from another
  * player's side of the table. Vertex keys are unchanged (buildings still match); only
  * positions move, so text and pieces drawn at those positions stay upright.
  */
-export function rotateBoard(layout: LayoutId, steps: number): BoardGeom {
+export function rotateBoard(layout: LayoutId, degrees: number): BoardGeom {
   const base = buildBoard(layout);
-  const turns = ((((steps || 0) % 6) + 6) % 6) || 0;
-  if (turns === 0) return base;
-  const cacheKey = `${layout}:${turns}`;
+  const deg = normalizeDegrees(degrees);
+  if (deg === 0) return base;
+  const cacheKey = `${layout}:${deg}`;
   const cached = rotatedCache.get(cacheKey);
   if (cached) return cached;
 
-  const angle = (turns * Math.PI) / 3;
+  const angle = (deg * Math.PI) / 180;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const ox = base.viewBox.x + base.viewBox.w / 2;

@@ -10,7 +10,7 @@ export interface BoardView {
   selectedHex: number | null;
   /** Number just rolled — matching hexes glow. */
   highlightRoll: number | null;
-  /** Turn the board by this many 60° steps (per device, display only). */
+  /** Turn the board clockwise by this many degrees (per device, display only). */
   rotation: number;
 }
 
