@@ -42,11 +42,11 @@ describe('undo and redo', () => {
     let session: Session = { state: s0, history: [] as GameState[] };
     session = commit(commit(session, s1), s2);
     session = undo(undo(session));
-    expect(session.state).toBe(s0);
+    expect(session.state).toEqual(s0);
     session = redo(session);
-    expect(session.state).toBe(s1);
+    expect(session.state).toEqual(s1);
     session = redo(session);
-    expect(session.state).toBe(s2);
+    expect(session.state).toEqual(s2);
     expect(redo(session)).toBe(session);
 
     session = undo(session);

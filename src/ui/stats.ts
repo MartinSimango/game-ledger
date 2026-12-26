@@ -1,3 +1,6 @@
+import { featureOn } from '../engine/actions';
+import { harborAccess } from '../engine/harbors';
+import { harborBadges } from './scoreboard';
 import { playerOutlooks, rollCounts, rollProbability, ROLLS, yieldsByRoll } from '../engine/stats';
 import { RESOURCES, type GameState, type Hand } from '../types';
 import { renderScoreboard } from './scoreboard';
@@ -89,6 +92,8 @@ function renderYields(state: GameState, me: number | null): string {
   const allMax = Math.max(0, ...yields.map((y) => y.all));
   const bestForTable = allMax > 0 ? yields.filter((y) => y.all === allMax).map((y) => y.roll) : [];
 
+  const showHarbors = featureOn(state, 'harbors');
+  const access = showHarbors ? harborAccess(state) : [];
   const head = yields.map((y) => `<th scope="col" class="${y.roll === 6 || y.roll === 8 ? 'hot' : ''}">${y.roll}<small>${'•'.repeat(pips(y.roll))}</small></th>`).join('');
 
   const rows = state.players.map((p, i) => {
@@ -105,6 +110,7 @@ function renderYields(state: GameState, me: number | null): string {
       ${cells}
       <td class="best-roll">${o.bestRolls.length ? `<b>${o.bestRolls.join(' or ')}</b> <small>${o.bestCards} ${o.bestCards === 1 ? 'card' : 'cards'}</small>` : '<span class="muted">—</span>'}</td>
       <td class="per-roll" tabindex="0" data-tip="${escapeHtml(perRollTip)}" aria-label="${escapeHtml(perRollTip)}">${o.expectedPerRoll.toFixed(2)}</td>
+      ${showHarbors ? `<td class="harbors-cell">${harborBadges(access[i] ?? []) || '<span class="muted">—</span>'}</td>` : ''}
     </tr>`;
   }).join('');
 
@@ -123,9 +129,9 @@ function renderYields(state: GameState, me: number | null): string {
         : 'No number pays anyone yet.'}</p>
       <div class="yield-scroll">
         <table class="yield-table">
-          <thead><tr><th scope="col">Player</th>${head}<th scope="col">Best roll</th><th scope="col" title="Average cards per dice roll, counting 7s as nothing">Per roll</th></tr></thead>
+          <thead><tr><th scope="col">Player</th>${head}<th scope="col">Best roll</th><th scope="col" title="Average cards per dice roll, counting 7s as nothing">Per roll</th>${showHarbors ? '<th scope="col" title="Harbors this player\'s settlements and cities touch">Harbors</th>' : ''}</tr></thead>
           <tbody>${rows}</tbody>
-          <tfoot><tr><th scope="row">Everyone</th>${foot}<td></td><td></td></tr></tfoot>
+          <tfoot><tr><th scope="row">Everyone</th>${foot}<td></td><td></td>${showHarbors ? '<td></td>' : ''}</tr></tfoot>
         </table>
       </div>
       <p class="muted note">Cards each player would collect on each number with the board as it is now. "Per roll" is the average number of cards per dice roll, 7s included.</p>

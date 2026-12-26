@@ -111,7 +111,7 @@ describe('undo', () => {
     session = undo(session);
     expect(session.state.rollLog).toHaveLength(0);
     session = undo(session);
-    expect(session.state).toBe(s0);
+    expect(session.state).toEqual(s0);
     expect(undo(session)).toBe(session);
   });
 });

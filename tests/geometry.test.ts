@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBoard, normalizeDegrees, rotateBoard } from '../src/board/geometry';
+import { buildBoard, edgeKey, isCoastal, normalizeDegrees, rotateBoard, SEA_MARGIN } from '../src/board/geometry';
 
 describe('board geometry', () => {
   it('standard board has 19 hexes and 54 vertices', () => {
@@ -45,5 +45,61 @@ describe('board geometry', () => {
     expect(normalizeDegrees(725)).toBe(5);
     expect(normalizeDegrees(NaN)).toBe(0);
     expect(normalizeDegrees(12.345)).toBe(12.3);
+  });
+});
+
+describe('board edges', () => {
+  it('standard board has 72 edges, 30 on the coast', () => {
+    const g = buildBoard('base');
+    expect(g.edges).toHaveLength(72);
+    expect(g.edges.filter(isCoastal)).toHaveLength(30);
+  });
+
+  it('5–6 player board: edges = vertices + hexes − 1, and 6 × hexes = 2 × inland + coast', () => {
+    const g = buildBoard('ext56');
+    expect(g.edges).toHaveLength(80 + 30 - 1);
+    const coast = g.edges.filter(isCoastal).length;
+    expect(6 * 30).toBe(2 * (g.edges.length - coast) + coast);
+  });
+
+  it('edge keys are order-independent and join neighbouring corners', () => {
+    const g = buildBoard('base');
+    for (const e of g.edges) {
+      expect(edgeKey(e.b, e.a)).toBe(e.key);
+      expect(g.vertexByKey.get(e.a)!.neighbors).toContain(e.b);
+    }
+  });
+
+  it('rotation keeps the edges', () => {
+    expect(rotateBoard('base', 90).edges.map((e) => e.key)).toEqual(buildBoard('base').edges.map((e) => e.key));
+  });
+});
+
+describe('sea frame', () => {
+  /** Distance from point p inside the convex polygon to its nearest side. */
+  function insideBy(poly: [number, number][], [px, py]: [number, number]): number {
+    return Math.min(...poly.map(([ax, ay], i) => {
+      const [bx, by] = poly[(i + 1) % poly.length];
+      const len = Math.hypot(bx - ax, by - ay);
+      // Positive when p is on the inner side (polygon wound clockwise in SVG's y-down space).
+      return ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / len;
+    }));
+  }
+
+  for (const layout of ['base', 'ext56'] as const) {
+    it(`${layout}: one hexagon with every corner at least the sea margin inside`, () => {
+      const g = buildBoard(layout);
+      expect(g.frame).toHaveLength(6);
+      for (const v of g.vertices) expect(insideBy(g.frame, [v.x, v.y])).toBeGreaterThanOrEqual(SEA_MARGIN - 0.01);
+    });
+  }
+
+  it('flat top and bottom, and rotation keeps its shape', () => {
+    const g = buildBoard('base');
+    const ys = g.frame.map((p) => p[1]);
+    const top = Math.min(...ys);
+    expect(ys.filter((y) => Math.abs(y - top) < 1e-6)).toHaveLength(2);
+    const side = (f: [number, number][]) => f.map(([x, y], i) => Math.hypot(f[(i + 1) % 6][0] - x, f[(i + 1) % 6][1] - y).toFixed(3));
+    expect(side(rotateBoard('base', 33).frame)).toEqual(side(g.frame));
   });
 });

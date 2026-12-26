@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite",
     "dev:sync": "docker compose up -d --wait && concurrently -k -n sync,app -c green,cyan \"PORT=3099 HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --port 5199\"",
+    "dev:lan": "docker compose up -d --wait && (docker compose exec -T db psql -U settlers -tc \"SELECT 1 FROM pg_database WHERE datname='settlers_dev'\" | grep -q 1 || docker compose exec -T db psql -U settlers -c 'CREATE DATABASE settlers_dev') && concurrently -k -n sync,app -c green,cyan \"DATABASE_URL=postgres://settlers:settlers@127.0.0.1:5434/settlers_dev PORT=3099 PUBLIC_PORT=5001 HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --host 0.0.0.0 --port 5001 --strictPort\"",
     "build": "tsc --noEmit && tsc -p server && vite build",
     "start": "docker compose up -d --wait && npm run build && STATIC_DIR=dist PORT=5173 HOST=0.0.0.0 node server/index.ts",
     "server": "node server/index.ts",

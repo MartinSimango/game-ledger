@@ -7,6 +7,7 @@
  * (`npm start`) it also serves the built app, so devices only need one address.
  *
  *   GET  /api/health                 → { ok, lanUrls }
+ *   GET  /api/games/:id/history?key= → { versions } · &versions=1,2 → { states }  (replay)
  *   POST /api/games                  ← { password, gmPassword, session }   → { id, version }
  *   GET  /api/games/:id              → { exists, claimed }
  *   POST /api/games/:id/join         ← { password }                       → { version, session }
@@ -26,6 +27,8 @@ import { AttemptLimiter, hashSecret, isValidGameId, newGameId, verifySecret } fr
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
+/** Port other devices use to reach the app (differs from PORT when a dev server proxies to us). */
+const PUBLIC_PORT = Number(process.env.PUBLIC_PORT ?? PORT);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://settlers:settlers@127.0.0.1:5434/settlers';
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Set by `npm start` to serve the built app (e.g. "dist"). */
@@ -47,6 +50,38 @@ await pool.query(`
     ADD COLUMN IF NOT EXISTS gm_hash text,
     ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()`);
 
+// Every save is kept for replay and rewind: the game state without its ledger (the ledger is
+// append-only, so any earlier point is a prefix of the current one), plus the id of the last
+// ledger entry at that moment so a ledger entry can be matched to the board as it was.
+await pool.query(`
+  CREATE TABLE IF NOT EXISTS game_history (
+    game_id    text NOT NULL,
+    version    integer NOT NULL,
+    state      jsonb NOT NULL,
+    last_entry text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (game_id, version)
+  )`);
+
+/** Keep a copy of this version for replay. Never fails the save it belongs to. */
+async function recordHistory(id: string, version: number, sessionJson: string) {
+  try {
+    await pool.query(
+      `INSERT INTO game_history (game_id, version, state, last_entry)
+       SELECT $1, $2, (s->'state') - 'ledger'::text, (s->'state'->'ledger'->-1)->>'id'
+       FROM (SELECT $3::jsonb AS s) x
+       WHERE s->'state' IS NOT NULL
+       ON CONFLICT DO NOTHING`,
+      [id, version, sessionJson],
+    );
+  } catch (err) {
+    console.error('Could not keep replay history:', (err as Error).message);
+  }
+}
+
+/** Most versions one request may ask for. */
+const HISTORY_BATCH = 60;
+
 interface GameRow {
   version: number;
   data: unknown;
@@ -64,12 +99,15 @@ async function getGame(id: string): Promise<GameRow | null> {
 
 /** Compare-and-set: only writes if nobody else has saved since `baseVersion`. */
 async function saveGame(id: string, baseVersion: number, session: unknown): Promise<number | null> {
+  const sessionJson = JSON.stringify(session);
   const { rows } = await pool.query<{ version: number }>(
     `UPDATE games SET data = $2, version = version + 1, updated_at = now()
      WHERE id = $1 AND version = $3 RETURNING version`,
-    [id, JSON.stringify(session), baseVersion],
+    [id, sessionJson, baseVersion],
   );
-  return rows[0]?.version ?? null;
+  const version = rows[0]?.version ?? null;
+  if (version !== null) await recordHistory(id, version, sessionJson);
+  return version;
 }
 
 // ── Server-Sent Events, per game ───────────────────────────────────────────
@@ -146,7 +184,7 @@ function lanUrls(): string[] {
       if (a.family !== 'IPv4' || a.internal) continue;
       // Wi-Fi/Ethernet (en*, eth*, wl*) before virtual bridges (Docker, VMs).
       const rank = /^(en|eth|wl)/.test(name) ? 0 : 1;
-      urls.push(`${rank}|http://${a.address}:${PORT}`);
+      urls.push(`${rank}|http://${a.address}:${PUBLIC_PORT}`);
     }
   }
   return urls.sort().map((u) => u.slice(2));
@@ -206,7 +244,10 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
          ON CONFLICT (id) DO NOTHING`,
         [id, JSON.stringify(body.session), passwordHash, gmHash],
       );
-      if (rowCount) return json(res, 201, { id, version: 1 });
+      if (rowCount) {
+        await recordHistory(id, 1, JSON.stringify(body.session));
+        return json(res, 201, { id, version: 1 });
+      }
     }
     throw new HttpError(500, 'Could not pick a game code.');
   }
@@ -272,6 +313,26 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     json(res, 200, { version });
     broadcast(id, { type: 'game', version, session: body.session, origin: body.clientId ?? null });
     return;
+  }
+
+  // Replay: GET history?key=… lists every saved version; add &versions=3,4,5 to fetch those boards.
+  if (action === 'history' && req.method === 'GET') {
+    if (!(await checkSecret(req, id, url.searchParams.get('key'), game.password_hash))) {
+      throw new HttpError(401, 'Wrong password.');
+    }
+    const wanted = (url.searchParams.get('versions') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (wanted.length) {
+      const { rows } = await pool.query<{ version: number; state: unknown }>(
+        'SELECT version, state FROM game_history WHERE game_id = $1 AND version = ANY($2::int[])',
+        [id, wanted.slice(0, HISTORY_BATCH)],
+      );
+      return json(res, 200, { states: rows });
+    }
+    const { rows } = await pool.query<{ version: number; last_entry: string | null; at: Date }>(
+      'SELECT version, last_entry, created_at AS at FROM game_history WHERE game_id = $1 ORDER BY version',
+      [id],
+    );
+    return json(res, 200, { versions: rows.map((r) => ({ v: r.version, last: r.last_entry, at: r.at.getTime() })) });
   }
 
   if (action === 'events' && req.method === 'GET') {

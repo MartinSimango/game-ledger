@@ -175,7 +175,8 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
   align-items: start;
 }
 .col-board { position: sticky; top: 0.75rem; display: grid; gap: 0.9rem; max-height: calc(100vh - 1.5rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-radius: 22px; }
-.table.editing .board { max-height: 48vh; }
+.table.editing { grid-template-columns: minmax(0, 1.9fr) minmax(330px, 1fr); }
+.table.editing .board { max-height: calc(100vh - 12rem); }
 .col-side { display: grid; gap: 0.9rem; }
 
 @media (max-width: 860px) {
@@ -202,6 +203,12 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 0 60px rgba(0, 0, 0, 0.35), 0 20px 40px -20px rgba(0, 0, 0, 0.6);
 }
 .board { display: block; width: 100%; height: auto; max-height: 72vh; margin: 0 auto; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+/* Sea frame: water inside one big hexagon with a wooden rim, and a beach under the island. */
+.sea-water { fill: url(#seaFill); }
+.frame-wood { fill: none; stroke: #5b3a20; stroke-width: 11; stroke-linejoin: round; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45)); }
+.frame-inner { fill: none; stroke: #c99a5b; stroke-width: 1.6; stroke-linejoin: round; stroke-opacity: 0.75; transform-box: fill-box; transform-origin: center; transform: scale(0.985); }
+.beach polygon { fill: #e6d3a3; stroke: #e6d3a3; stroke-width: 6; stroke-linejoin: round; }
 
 .hex .hex-base { stroke: none; transition: filter 0.2s; }
 .hex .hex-edge { stroke: #f3e8cf; stroke-width: 2.5; stroke-linejoin: round; opacity: 0.9; }
@@ -238,6 +245,32 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
 
 .robber path { fill: #1e1a17; stroke: #f3e8cf; stroke-width: 1.5; }
 
+/* Roads */
+.road line { stroke-linecap: round; }
+.road-outline { stroke: #1b140e; stroke-width: 9.5; filter: drop-shadow(0 1.5px 1px rgba(0, 0, 0, 0.45)); }
+.road-fill { stroke-width: 6; }
+
+/* Harbors */
+.pier { stroke: #e8d7ae; stroke-width: 2.4; stroke-dasharray: 1 3.2; stroke-linecap: round; opacity: 0.85; }
+.harbor-disc { fill: var(--h, var(--paper)); stroke: #1b140e; stroke-width: 1.6; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)); }
+.harbor-label { font: 13px var(--ui); text-anchor: middle; dominant-baseline: central; }
+.harbor-label.any { font: 800 9.5px var(--ui); fill: var(--ink); letter-spacing: -0.02em; }
+.harbor-rate { font: 800 8px var(--ui); fill: var(--paper); text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: #0b1f27; stroke-width: 2.6px; }
+
+/* Edge tap targets (roads / harbors / removing roads) */
+.edge { cursor: pointer; }
+.edge-hit { stroke: transparent; stroke-width: 15; stroke-linecap: round; }
+.edge-dot { fill: rgba(255, 250, 235, 0.5); stroke: rgba(27, 20, 14, 0.5); stroke-width: 1; pointer-events: none; transition: r 0.12s, fill 0.12s; }
+.edge:hover .edge-dot { r: 5.5; fill: var(--brass-hi); }
+.edge:hover .edge-hit { stroke: rgba(224, 180, 92, 0.35); }
+.edge.taken:hover .edge-hit { stroke: rgba(198, 61, 39, 0.45); }
+.harbor-spot { cursor: pointer; }
+.spot-hit { fill: transparent; transition: fill 0.12s; }
+.spot-dot { fill: rgba(200, 236, 245, 0.55); stroke: rgba(11, 31, 39, 0.5); stroke-width: 1; pointer-events: none; transition: r 0.12s; }
+.harbor-spot:hover .spot-dot { r: 7; fill: var(--brass-hi); }
+.harbor-spot:hover .spot-hit { fill: rgba(224, 180, 92, 0.25); }
+.harbor-spot.taken:hover .spot-hit { fill: rgba(198, 61, 39, 0.35); }
+
 .building path { stroke: #1b140e; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.5)); }
 
 .vtx { cursor: pointer; }
@@ -253,8 +286,8 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
 
 .toolbar { display: grid; gap: 0.6rem; }
 .modes {
-  display: grid; grid-template-columns: repeat(4, 1fr);
-  background: rgba(11, 31, 39, 0.55); border-radius: 999px; padding: 4px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(5.2rem, 1fr));
+  background: rgba(11, 31, 39, 0.55); border-radius: 24px; padding: 4px;
   box-shadow: inset 0 0 0 1px rgba(243, 232, 207, 0.12);
 }
 .mode { border: 0; background: transparent; color: var(--paper); padding: 0.6rem 0.4rem; border-radius: 999px; font-weight: 600; font-size: 0.92rem; transition: background 0.18s, color 0.18s; }
@@ -273,6 +306,31 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
 .rule-toggle input { width: 1.05rem; height: 1.05rem; accent-color: var(--vermilion); margin: 0; }
 .hint { margin: 0; color: rgba(243, 232, 207, 0.75); font-size: 0.88rem; text-align: center; }
 .hint strong { color: var(--brass-hi); }
+
+/* Game options: show / hide roads and harbors (game master). */
+.game-options {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4rem 1rem;
+  padding-top: 0.55rem; border-top: 1px dashed rgba(243, 232, 207, 0.16);
+  color: rgba(243, 232, 207, 0.62); font-size: 0.82rem;
+}
+.game-options > span { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.switch { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--paper); font-weight: 600; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch i {
+  position: relative; width: 2.1rem; height: 1.2rem; border-radius: 999px; flex: none;
+  background: rgba(243, 232, 207, 0.18); box-shadow: inset 0 0 0 1px rgba(243, 232, 207, 0.25); transition: background 0.18s;
+}
+.switch i::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: calc(1.2rem - 4px); height: calc(1.2rem - 4px);
+  border-radius: 50%; background: var(--paper); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); transition: transform 0.18s;
+}
+.switch input:checked + i { background: var(--ok); }
+.switch input:checked + i::after { transform: translateX(0.9rem); }
+.switch input:focus-visible + i { outline: 2px solid var(--brass-hi); outline-offset: 2px; }
+
+.harbor-chips .chip { padding: 0.35rem 0.7rem; }
+.harbor-chips .count { font-size: 0.7rem; font-weight: 700; opacity: 0.6; }
+.harbor-chips .count.over { color: var(--vermilion); opacity: 1; }
 
 /* ── Map editor ──────────────────────────────────────── */
 
@@ -657,5 +715,119 @@ input[type='password'] { font: inherit; color: var(--ink); background: #fffaf0; 
 .chip-mini { display: inline-flex; align-items: center; gap: 0.3rem; border: 1.5px solid var(--paper-edge); background: transparent; border-radius: 999px; padding: 0.2rem 0.6rem 0.2rem 0.35rem; font-size: 0.8rem; font-weight: 600; }
 .chip-mini .swatch { width: 11px; height: 11px; }
 .chip-mini.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.chip-mini.suggested:not(.on) { border-color: var(--brass); border-style: dashed; }
+.chip-mini .sugg { color: var(--brass); font-size: 0.72rem; }
+.chip-mini.on .sugg { color: var(--brass-hi); }
+.award-hint { font-weight: 500; color: var(--ink-soft); margin-left: 0.3rem; }
+.award-hint.ok { color: var(--ok); }
+.road-len { margin-left: 0.45rem; white-space: nowrap; }
+.harbor-list { display: inline-flex; gap: 3px; margin-left: 0.45rem; vertical-align: middle; }
+.harbor-badge {
+  display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 0.2rem;
+  border-radius: 999px; background: var(--h, var(--paper-2)); box-shadow: 0 0 0 1.2px rgba(27, 20, 14, 0.55);
+  font-size: 0.72rem; line-height: 1;
+}
+.harbor-badge.any { font-weight: 800; font-size: 0.62rem; color: var(--ink); }
+.harbors-cell { white-space: nowrap; }
+.harbors-cell .harbor-badge + .harbor-badge { margin-left: 3px; }
+
+/* Setup: optional parts */
+.feature-picks { display: grid; gap: 0.5rem; }
+.check-tile {
+  display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;
+  padding: 0.6rem 0.8rem; border: 1.5px solid var(--paper-edge); border-radius: var(--radius);
+  font-weight: 600; cursor: pointer;
+}
+.check-tile:has(input:checked) { border-color: var(--ink); background: var(--paper-2); }
+.check-tile input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--ink); }
+.check-tile span { font-weight: 400; font-size: 0.82rem; color: var(--ink-soft); }
 .stats-score { grid-column: 1 / -1; }
 .stats-score .score-list { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+
+/* ── Typed roll entry ─────────────────────────────────── */
+.roll-entry { text-align: center; }
+.modal .roll-entry-input {
+  display: block; width: 4.2ch; margin: 0.5rem auto 0.8rem; padding: 0.1rem 0;
+  font: 800 4.2rem/1 var(--display); text-align: center; color: var(--ink);
+  background: #fffaf0; border: 2px solid var(--paper-edge); border-radius: 18px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.modal .roll-entry-input:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 4px rgba(185, 138, 58, 0.25); }
+.roll-preview { min-height: 3.2rem; }
+.roll-preview .muted, .roll-preview p { margin: 0.2rem 0; font-size: 0.9rem; }
+.roll-preview .small { font-size: 0.8rem; }
+.preview-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; text-align: left; }
+.preview-list li { display: flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.6rem; background: #fbf4e2; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--paper-edge); }
+.preview-list li span:last-child { margin-left: auto; }
+.roll-error { color: var(--vermilion); font-weight: 700; }
+.roll-seven { font-weight: 700; color: var(--ink); }
+.roll-entry-keys { margin: 0.9rem 0 0; font-size: 0.8rem; color: var(--ink-soft); }
+.dice-tip { margin: 0.4rem 0 0; font-size: 0.75rem; color: var(--ink-soft); }
+
+/* ── Random map ───────────────────────────────────────── */
+.randomise {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem;
+  margin-top: 0.9rem; padding-top: 0.8rem; border-top: 1px dashed var(--paper-edge);
+}
+.randomise-title { font-size: 0.78rem; font-weight: 700; margin-right: 0.2rem; }
+.red-rule { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.82rem; color: var(--ink-soft); cursor: pointer; }
+.red-rule input { margin: 0; width: 0.95rem; height: 0.95rem; accent-color: var(--vermilion); }
+.red { color: var(--vermilion); }
+.randomise .red-rule { margin-left: auto; }
+.map-start { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.random-picks { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-top: 0.7rem; font-size: 0.88rem; font-weight: 600; }
+.random-picks label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.random-picks input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--ink); }
+.random-picks .red-rule { font-weight: 500; }
+@media (max-width: 520px) { .map-start { grid-template-columns: 1fr; } }
+
+/* ── Starting the game ────────────────────────────────── */
+.start-card h2 { margin-bottom: 0.7rem; }
+.checklist { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.4rem; font-size: 0.92rem; }
+.checklist li { color: var(--ink-soft); }
+.checklist li.ok { color: var(--ok); }
+.checklist li b { color: var(--ink); }
+.start-card .btn.big { width: 100%; }
+.start-card .btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.start-card .note { margin: 0.7rem 0 0; font-size: 0.82rem; }
+.modes.single { grid-template-columns: minmax(8rem, 12rem); justify-content: center; }
+.harbor-picker { margin-top: 0.9rem; padding-top: 0.8rem; border-top: 1px dashed var(--paper-edge); }
+.harbor-picker .harbor-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.4rem 0; }
+.harbor-picker .count { font-size: 0.68rem; opacity: 0.65; margin-left: 0.15rem; }
+.harbor-picker .count.over { color: var(--vermilion); opacity: 1; }
+.harbor-picker .small { margin: 0; font-size: 0.78rem; }
+
+/* ── Ledger and replay ────────────────────────────────── */
+.ledger h2 small { margin-left: 0.4rem; }
+.ledger-filters { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.7rem; }
+.ledger-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; max-height: 70vh; overflow-y: auto; scrollbar-width: thin; }
+.ledger-jump {
+  display: grid; grid-template-columns: 1.6rem 1fr auto; gap: 0.5rem; align-items: start; width: 100%;
+  padding: 0.5rem 0.6rem; border: 0; border-radius: 10px; background: #fbf4e2; text-align: left; font: inherit; color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--paper-edge);
+}
+button.ledger-jump { cursor: pointer; transition: box-shadow 0.12s, background 0.12s; }
+button.ledger-jump:hover { box-shadow: inset 0 0 0 1.5px var(--brass); }
+.ledger-entry.current .ledger-jump { background: #fff3cf; box-shadow: inset 0 0 0 2px var(--brass); }
+.ledger-entry.later .ledger-jump { opacity: 0.5; }
+.ledger-entry.k-roll .ledger-jump { background: #f6ecd4; }
+.ledger-entry.k-rewind .ledger-jump { background: #f7e2c2; }
+.ledger-icon { font-size: 1.05rem; line-height: 1.3; text-align: center; }
+.ledger-body { font-size: 0.88rem; line-height: 1.4; }
+.ledger-body .swatch { width: 11px; height: 11px; vertical-align: -1px; margin-right: 0.2rem; }
+.ledger-body p { margin: 0.15rem 0 0; }
+.ledger-body .small { font-size: 0.78rem; }
+.ledger-time { font-size: 0.72rem; color: var(--ink-soft); white-space: nowrap; padding-top: 0.15rem; }
+.roll-num { font: 800 1.05rem var(--display); }
+.roll-num.hot { color: var(--vermilion); }
+.ledger-pay { list-style: none; margin: 0.2rem 0 0; padding: 0; display: grid; gap: 0.1rem; }
+
+.replay-bar { display: grid; gap: 0.6rem; }
+.replay-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.replay-badge { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.06em; color: var(--ok); }
+.replay-bar.replaying .replay-badge { color: var(--brass); }
+.replay-controls { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: center; }
+.replay-slider { width: 100%; accent-color: var(--brass); }
+.replay-caption { margin: 0; font-size: 0.9rem; text-align: center; min-height: 1.3em; }
+.btn.danger { background: #7d2416; color: #fff8ec; border-color: #7d2416; justify-self: center; }
+.ledger-view .board-wrap { transition: filter 0.2s; }

@@ -2,8 +2,11 @@ import { LAYOUTS } from '../board/layouts';
 import { type EntryFields, hexEntryText, parseTerrainKey, TERRAIN_HOTKEY } from '../engine/entry';
 import { buildBoard } from '../board/geometry';
 import { handTotal, type ProductionResult } from '../engine/production';
-import { RESOURCES, TERRAINS, type GameState, type Hand, type LayoutId } from '../types';
-import type { Mode } from './board';
+import { featureOn, gameStarted, mapComplete, mapLocked } from '../engine/actions';
+import { HARBOR_COUNTS, HARBOR_KINDS } from '../engine/harbors';
+import { RESOURCES, TERRAINS, type Feature, type GameState, type Hand, type HarborKind, type LayoutId } from '../types';
+import { harborLabel, type Mode } from './board';
+import type { LedgerFilter } from './ledger';
 import { passwordFields } from './home';
 import { DEFAULT_NAMES, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
 
@@ -12,6 +15,8 @@ export interface UIState {
   /** Mode to return to after moving the robber on a 7. */
   prevMode: Mode;
   selectedPlayer: number;
+  /** Harbor kind placed by the next coastal tap (Harbors mode). */
+  harborKind: HarborKind;
   selectedHex: number | null;
   result: ProductionResult | null;
   /** Bumped on each roll so the result animation replays. */
@@ -19,12 +24,18 @@ export interface UIState {
   notice: string | null;
   /** A tapped number waiting for the game master to confirm it. */
   pendingRoll: number | null;
+  /** Typed roll in the keyboard entry modal (null = closed). */
+  rollEntry: string | null;
+  /** Random maps keep 6s and 8s apart (per device). */
+  separateRed: boolean;
   /** Whether rolls need confirming before they pay out (per device). */
   confirmRolls: boolean;
   /** Invite panel open (game master). */
   showInvite: boolean;
   /** Which screen this device shows (not synced). */
-  view: 'table' | 'stats';
+  view: 'table' | 'stats' | 'ledger';
+  /** Ledger tab: which entries to list. */
+  ledgerFilter: LedgerFilter;
   /** Board rotation in 60° steps, so it matches this person's side of the table (not synced). */
   rotation: number;
   /** Set when a different game from another device replaced this device's game (description of the backup). */
@@ -47,6 +58,18 @@ export interface SetupOptions {
   /** Restarting an existing online game keeps its code and passwords. */
   restart?: boolean;
   error?: string | null;
+  /** Optional parts ticked for the new game. */
+  features?: Record<Feature, boolean>;
+  /** How the new game's map starts. */
+  map?: MapStart;
+  separateRed?: boolean;
+}
+
+export interface MapStart {
+  random: boolean;
+  terrain: boolean;
+  numbers: boolean;
+  harbors: boolean;
 }
 
 export function renderSetup(layout: LayoutId, count: number, names: string[], colors: string[], opts: SetupOptions = {}): string {
@@ -81,6 +104,14 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
           <select name="count" data-change="setup">${countOpts}</select>
           <div class="player-rows">${rows}</div>
         </fieldset>
+        <fieldset>
+          <legend>Also track</legend>
+          <div class="feature-picks">
+            <label class="check-tile"><input type="checkbox" name="roads" data-change="setup" ${opts.features?.roads !== false ? 'checked' : ''}/> 🛣️ Roads <span>longest road counted for you</span></label>
+            <label class="check-tile"><input type="checkbox" name="harbors" data-change="setup" ${opts.features?.harbors !== false ? 'checked' : ''}/> ⚓ Harbors <span>see who can trade where</span></label>
+          </div>
+        </fieldset>
+        ${renderMapStart(opts)}
         ${opts.joinPassword !== undefined ? `<fieldset><legend>Passwords</legend><div class="stack">${passwordFields(opts.joinPassword)}</div></fieldset>` : ''}
         ${opts.error ? `<p class="form-error" role="alert">${escapeHtml(opts.error)}</p>` : ''}
         <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : 'Lay out the board →'}</button>
@@ -89,6 +120,26 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
       <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/settlers-counter" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
     </div>
   </main>`;
+}
+
+function renderMapStart(opts: SetupOptions): string {
+  const m = opts.map ?? { random: false, terrain: true, numbers: true, harbors: true };
+  const harborsOn = opts.features?.harbors !== false;
+  return `
+        <fieldset>
+          <legend>Map</legend>
+          <div class="map-start" role="radiogroup">
+            <label class="check-tile"><input type="radio" name="mapStart" value="blank" data-change="setup" ${m.random ? '' : 'checked'}/> Blank <span>copy your table in</span></label>
+            <label class="check-tile"><input type="radio" name="mapStart" value="random" data-change="setup" ${m.random ? 'checked' : ''}/> 🎲 Random <span>dealt from the real set of tiles</span></label>
+          </div>
+          ${m.random ? `
+          <div class="random-picks">
+            <label><input type="checkbox" name="randTerrain" data-change="setup" ${m.terrain ? 'checked' : ''}/> Terrain</label>
+            <label><input type="checkbox" name="randNumbers" data-change="setup" ${m.numbers ? 'checked' : ''}/> Numbers</label>
+            ${harborsOn ? `<label><input type="checkbox" name="randHarbors" data-change="setup" ${m.harbors ? 'checked' : ''}/> Harbors</label>` : ''}
+            <label class="red-rule"><input type="checkbox" name="separateRed" data-change="setup" ${opts.separateRed !== false ? 'checked' : ''}/> Keep <b class="red">6</b> &amp; <b class="red">8</b> apart</label>
+          </div>` : ''}
+        </fieldset>`;
 }
 
 function miniBoard(rows: number[]): string {
@@ -130,7 +181,7 @@ export interface HeaderOptions {
   meLabel: string | null;
   meColor: string | null;
   syncStatus: string;
-  view: 'table' | 'stats';
+  view: 'table' | 'stats' | 'ledger';
 }
 
 export function renderHeader(o: HeaderOptions): string {
@@ -147,6 +198,7 @@ export function renderHeader(o: HeaderOptions): string {
     <nav class="views" role="tablist" aria-label="Screen">
       <button class="${o.view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${o.view === 'table'}">Table</button>
       <button class="${o.view === 'stats' ? 'on' : ''}" data-action="view" data-view="stats" role="tab" aria-selected="${o.view === 'stats'}">Stats</button>
+      <button class="${o.view === 'ledger' ? 'on' : ''}" data-action="view" data-view="ledger" role="tab" aria-selected="${o.view === 'ledger'}">Ledger</button>
     </nav>
     <div class="topbar-actions">
       ${who}
@@ -160,32 +212,51 @@ export function renderHeader(o: HeaderOptions): string {
 }
 
 export function renderToolbar(state: GameState, ui: UIState): string {
+  const roads = featureOn(state, 'roads');
+  const harbors = featureOn(state, 'harbors');
+  const started = gameStarted(state);
+  const locked = mapLocked(state);
+  const mapHint = !started
+    ? `Set up the board${harbors ? ' and harbors' : ''}, then press Start game`
+    : 'Tap a hex to change it · you can edit the map until the first build';
   const modes: [Mode, string, string][] = [
-    ['map', 'Edit map', 'Tap a hex to set its terrain and number'],
-    ['build', 'Build', 'Tap a corner: empty → settlement, settlement → city'],
-    ['remove', 'Remove', 'Tap a building: city → settlement → gone'],
-    ['robber', 'Robber', 'Tap a hex to move the robber'],
+    ...(locked ? [] : [['map', 'Edit map', mapHint] as [Mode, string, string]]),
+    ...(started ? [
+      ['build', 'Build', 'Tap a corner: empty → settlement, settlement → city'],
+      ...(roads ? [['roads', 'Roads', 'Tap an edge to lay a road for the chosen player · tap a road to take it away'] as [Mode, string, string]] : []),
+      ['remove', 'Remove', roads ? 'Tap a building (city → settlement → gone) or a road' : 'Tap a building: city → settlement → gone'],
+      ['robber', 'Robber', 'Tap a hex to move the robber'],
+    ] as [Mode, string, string][] : []),
   ];
-  const hint = modes.find(([m]) => m === ui.mode)![2];
-  const chips = ui.mode === 'build'
-    ? `<div class="player-chips" role="radiogroup" aria-label="Building for">
+  const hint = (modes.find(([m]) => m === ui.mode) ?? modes[0])[2];
+  const playerChips = `<div class="player-chips" role="radiogroup" aria-label="${ui.mode === 'roads' ? 'Roads for' : 'Building for'}">
         ${state.players.map((p, i) => `
           <button class="chip ${i === ui.selectedPlayer ? 'on' : ''}" data-action="select-player" data-player="${i}" role="radio" aria-checked="${i === ui.selectedPlayer}">
             <span class="swatch" style="--c:${p.color}"></span>${escapeHtml(p.name)}
           </button>`).join('')}
-      </div>
+      </div>`;
+  let chips = '';
+  if (ui.mode === 'build') {
+    chips = `${playerChips}
       <label class="rule-toggle">
         <input type="checkbox" data-change="distance" ${state.allowDistanceBreak ? 'checked' : ''}/>
         Allow distance-rule breaks <span>(to match a placement already on the real board)</span>
-      </label>`
-    : '';
+      </label>`;
+  } else if (ui.mode === 'roads') {
+    chips = playerChips;
+  }
   return `
   <nav class="toolbar">
-    <div class="modes" role="tablist">
+    <div class="modes${modes.length === 1 ? ' single' : ''}" role="tablist">
       ${modes.map(([m, label]) => `<button class="mode ${m === ui.mode ? 'on' : ''}" data-action="mode" data-mode="${m}" role="tab" aria-selected="${m === ui.mode}">${label}</button>`).join('')}
     </div>
     ${chips}
     <p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong>` : hint}</p>
+    <div class="game-options" role="group" aria-label="Game options">
+      <span>Show</span>
+      <label class="switch"><input type="checkbox" data-change="feature" data-feature="roads" ${roads ? 'checked' : ''}/><i></i> 🛣️ Roads</label>
+      <label class="switch"><input type="checkbox" data-change="feature" data-feature="harbors" ${harbors ? 'checked' : ''}/><i></i> ⚓ Harbors</label>
+    </div>
   </nav>`;
 }
 
@@ -197,9 +268,10 @@ export function renderMapEditor(state: GameState, ui: UIState): string {
   const setCount = state.hexes.filter((h) => h.terrain !== null && (h.terrain === 'desert' || h.number !== null)).length;
 
   const progress = `<p class="map-progress"><b>${setCount}</b> / ${state.hexes.length} hexes complete</p>`;
+  const randomise = renderHarborPicker(state, ui) + renderRandomise(state, ui);
 
   if (ui.selectedHex === null) {
-    return `<section class="panel editor">${progress}<p class="muted">Tap any hex on the board to set it, then type its letter, Tab, number, Enter. Enter saves and moves on to the next hex, row by row.</p></section>`;
+    return `<section class="panel editor">${progress}<p class="muted">Tap any hex on the board to set it, then type its letter, Tab, number, Enter. Enter saves and moves on to the next hex, row by row.</p>${randomise}</section>`;
   }
   const hex = state.hexes[ui.selectedHex];
   const terrainBtns = TERRAINS.map((t) => {
@@ -234,7 +306,62 @@ export function renderMapEditor(state: GameState, ui: UIState): string {
     ${renderKeyboardEntry(state, ui)}
     <div class="terrain-grid">${terrainBtns}<button class="terrain-btn clear" data-action="terrain" data-terrain="clear">Clear</button></div>
     ${numberBtns}
+    ${randomise}
   </section>`;
+}
+
+/** Which harbor the next tap on a sea spot places (Edit map, when harbors are on). */
+function renderHarborPicker(state: GameState, ui: UIState): string {
+  if (!featureOn(state, 'harbors')) return '';
+  const used: Record<string, number> = {};
+  for (const k of Object.values(state.harbors ?? {})) used[k] = (used[k] ?? 0) + 1;
+  const expected = HARBOR_COUNTS[state.layout];
+  return `
+  <div class="harbor-picker">
+    <span class="randomise-title">⚓ Harbors</span>
+    <div class="harbor-chips" role="radiogroup" aria-label="Harbor to place">
+      ${HARBOR_KINDS.map((k) => `
+        <button class="chip-mini ${k === ui.harborKind ? 'on' : ''}" data-action="select-harbor" data-kind="${k}" role="radio" aria-checked="${k === ui.harborKind}" title="${harborLabel(k)}">
+          ${k === 'any' ? '<b>3:1</b>' : `${resIcon(k)} 2:1`}
+          <span class="count ${(used[k] ?? 0) > expected[k] ? 'over' : ''}">${used[k] ?? 0}/${expected[k]}</span>
+        </button>`).join('')}
+    </div>
+    <p class="muted small">Pick one, then tap a dot in the sea. Tap a harbor to remove it, or to swap it for the one picked.</p>
+  </div>`;
+}
+
+/** Before the game starts: board checklist and the Start game button. */
+export function renderStartCard(state: GameState): string {
+  const done = state.hexes.filter((h) => h.terrain === 'desert' || (h.terrain !== null && h.number !== null)).length;
+  const ready = mapComplete(state);
+  const harbors = featureOn(state, 'harbors');
+  const placed = Object.keys(state.harbors ?? {}).length;
+  const expected = Object.values(HARBOR_COUNTS[state.layout]).reduce((a, b) => a + b, 0);
+  return `
+  <section class="panel start-card">
+    <h2>Setting up the board</h2>
+    <ul class="checklist">
+      <li class="${ready ? 'ok' : ''}">${ready ? '✓' : '○'} Hexes <b>${done} / ${state.hexes.length}</b> set</li>
+      ${harbors ? `<li class="${placed >= expected ? 'ok' : ''}">${placed >= expected ? '✓' : '○'} Harbors <b>${placed} / ${expected}</b> placed <span class="muted">(optional)</span></li>` : ''}
+    </ul>
+    <button class="btn primary big" data-action="start-game" ${ready ? '' : 'disabled'}>Start game →</button>
+    <p class="muted note">${ready
+      ? 'After starting you can still edit or shuffle the map, until the first settlement, city or road goes down.'
+      : 'Every hex needs terrain, and every hex except the desert needs a number. Or use 🎲 Randomise.'}</p>
+  </section>`;
+}
+
+/** Deal a random map from the printed set: terrain, numbers, both, or harbors. */
+function renderRandomise(state: GameState, ui: UIState): string {
+  return `
+  <div class="randomise" role="group" aria-label="Randomise">
+    <span class="randomise-title">🎲 Randomise</span>
+    <button class="btn ghost small" data-action="shuffle" data-what="terrain">Terrain</button>
+    <button class="btn ghost small" data-action="shuffle" data-what="numbers">Numbers</button>
+    <button class="btn ghost small" data-action="shuffle" data-what="both">Both</button>
+    ${featureOn(state, 'harbors') ? '<button class="btn ghost small" data-action="shuffle" data-what="harbors">Harbors</button>' : ''}
+    <label class="red-rule"><input type="checkbox" data-change="separate-red" ${ui.separateRed ? 'checked' : ''}/> Keep <b class="red">6</b> &amp; <b class="red">8</b> apart</label>
+  </div>`;
 }
 
 export const ENTRY_HELP: Record<EntryFields, string> = {
@@ -295,6 +422,7 @@ export function renderDicePad(lastRoll: number | null, pending: number | null, c
       <input type="checkbox" data-change="confirm-rolls" ${confirmRolls ? 'checked' : ''}/>
       <span>Confirm each roll before paying out</span>
     </label>
+    <p class="dice-tip">On a keyboard, just type the number.</p>
   </section>`;
 }
 

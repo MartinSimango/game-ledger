@@ -1,5 +1,6 @@
 /** Typed calls to the sync server (server/index.ts). All paths are relative so any base URL works. */
 import type { Session } from '../engine/actions';
+import type { GameState } from '../types';
 
 export class ApiError extends Error {
   status: number;
@@ -58,3 +59,17 @@ export function saveGame(id: string, gmPassword: string, body: { baseVersion: nu
 export function eventsUrl(id: string, password: string) {
   return `api/games/${encodeURIComponent(id)}/events?key=${encodeURIComponent(password)}`;
 }
+
+/** Replay: every saved version of the game (needs the join password). */
+export const gameHistory = (id: string, password: string) =>
+  call<{ versions: { v: number; last: string | null; at: number }[] }>(
+    `api/games/${encodeURIComponent(id)}/history?key=${encodeURIComponent(password)}`,
+  );
+
+/** Replay: the boards saved at these versions (the server returns at most 60 per call). */
+export const historyStates = (id: string, password: string, versions: number[]) =>
+  call<{ states: { version: number; state: GameState }[] }>(
+    `api/games/${encodeURIComponent(id)}/history?key=${encodeURIComponent(password)}&versions=${versions.join(',')}`,
+    undefined,
+    10000,
+  );

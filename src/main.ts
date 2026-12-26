@@ -7,28 +7,40 @@ import {
   canRedo,
   canUndo,
   clearHex,
+  cloneState,
   commit,
   moveRobber,
   newGame,
+  gameStarted,
+  mapComplete,
+  mapLocked,
   placeBuilding,
+  placeRoad,
   redo,
   removeBuilding,
+  removeRoad,
   type Session,
   setAward,
   setAllowDistanceBreak,
+  setFeature,
   setHexNumber,
   setHexTerrain,
+  startGame,
+  toggleHarbor,
   undo,
   violatesDistance,
 } from './engine/actions';
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
 import { emptyHand, type ProductionResult } from './engine/production';
+import { addEntries, withLedger } from './engine/ledger';
+import { shuffleHarbors, shuffleMap, shuffleNumbers, shuffleTerrain } from './engine/random';
+import { frameVersions, type SavedVersion } from './replay';
 import { playerOutlooks } from './engine/stats';
 import { forgetGmPassword, type GameCreds, getCreds, knownGames, saveCreds, suggestPassword } from './identity';
 import * as api from './net/api';
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
 import { connectGame, pushSession, setGmPassword, type SyncStatus } from './sync';
-import type { GameState, LayoutId, RollEntry, Terrain } from './types';
+import type { Feature, GameState, HarborKind, LayoutId, RollEntry, Terrain } from './types';
 import { type BoardView, type Mode, renderBoard } from './ui/board';
 import { renderClaim, renderHome, renderJoinPassword, renderLoading, renderWho } from './ui/home';
 import { copyText, fillQr, inviteLink, renderInvite } from './ui/invite';
@@ -40,11 +52,15 @@ import {
   renderMapEditor,
   renderResult,
   renderSetup,
+  renderStartCard,
   renderSyncStatus,
   renderToolbar,
   terrainPreview,
+  type MapStart,
   type UIState,
 } from './ui/panels';
+import { entryText, renderLedgerList, renderReplayBar } from './ui/ledger';
+import { parseRoll, renderRollEntry, renderRollPreview } from './ui/rollEntry';
 import { renderScoreboard } from './ui/scoreboard';
 import { renderStats } from './ui/stats';
 import { DEFAULT_NAMES, escapeHtml, PLAYER_COLORS } from './ui/theme';
@@ -72,20 +88,32 @@ const app = {
 };
 
 let session: Session | null = null;
-const setup = { layout: 'base' as LayoutId, count: 4, names: [...DEFAULT_NAMES], colors: [...PLAYER_COLORS], joinPassword: suggestPassword() };
+const setup = {
+  layout: 'base' as LayoutId,
+  count: 4,
+  names: [...DEFAULT_NAMES],
+  colors: [...PLAYER_COLORS],
+  joinPassword: suggestPassword(),
+  features: { roads: true, harbors: true } as Record<Feature, boolean>,
+  map: { random: false, terrain: true, numbers: true, harbors: true } as MapStart,
+};
 const ui: UIState = {
   mode: 'map',
   prevMode: 'build',
   selectedPlayer: 0,
+  harborKind: 'any',
   selectedHex: null,
   result: null,
   rollSeq: 0,
   notice: null,
   pendingRoll: null,
+  rollEntry: null,
+  separateRed: localStorage.getItem('settlers-counter/separate-red') !== 'off',
   confirmRolls: localStorage.getItem('settlers-counter/confirm-rolls') !== 'off',
   showInvite: false,
   backup: null,
   view: 'table',
+  ledgerFilter: 'all',
   rotation: loadRotation(),
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
@@ -137,10 +165,6 @@ function entryFocus(): 'terrain' | 'number' {
   return ui.entryFields === 'number' ? 'number' : 'terrain';
 }
 
-function mapComplete(state: GameState): boolean {
-  return state.hexes.every((h) => h.terrain === 'desert' || (h.terrain !== null && h.number !== null));
-}
-
 function hexIncomplete(state: GameState, id: number): boolean {
   const h = state.hexes[id];
   return h.terrain === null || (h.terrain !== 'desert' && h.number === null);
@@ -155,16 +179,38 @@ function nextIncompleteHex(state: GameState, from: number): number | null {
   return null;
 }
 
-/** Start editing where it makes sense: entering the map until it's complete, then building. */
+/** Start editing where it makes sense: the map until the game starts, then building. */
 function editModeFor(state: GameState): Mode {
-  return mapComplete(state) ? 'build' : 'map';
+  return gameStarted(state) ? 'build' : 'map';
+}
+
+/** Keep the mode legal for the game's phase (it can change from another device, or by undo). */
+function fixModeForPhase(state: GameState) {
+  if (!canEdit()) return;
+  if (!gameStarted(state) && ui.mode !== 'map') {
+    ui.mode = 'map';
+  } else if (ui.mode === 'map' && mapLocked(state)) {
+    ui.mode = 'build';
+    ui.selectedHex = null;
+  }
+}
+
+/** Tell the game master when their first build has just locked the map. */
+function noteLock(before: GameState) {
+  if (session && !mapLocked(before) && mapLocked(session.state)) {
+    ui.notice = 'First build made, so the map is now locked. Undo it to edit the map again.';
+  }
+}
+
+function mapDoneNotice(state: GameState): string {
+  return gameStarted(state) ? 'Map complete.' : 'Map complete. Press Start game when you’re happy with the board.';
 }
 
 // ── Saving ──────────────────────────────────────────────────────────────────
 
 function update(next: GameState) {
   if (!session || !canEdit() || next === session.state) return;
-  session = commit(session, next);
+  session = commit(session, withLedger(session.state, next));
   persist();
 }
 
@@ -383,8 +429,8 @@ function render() {
       return;
     case 'setup':
       root.innerHTML = renderSetup(setup.layout, setup.count, setup.names, setup.colors, app.online
-        ? { joinPassword: app.restarting ? undefined : setup.joinPassword, restart: app.restarting, error: app.error }
-        : { error: app.error });
+        ? { joinPassword: app.restarting ? undefined : setup.joinPassword, restart: app.restarting, error: app.error, ...setupExtras() }
+        : { error: app.error, ...setupExtras() });
       return;
     case 'who':
       root.innerHTML = session
@@ -404,6 +450,7 @@ function syncResult() {
 
 function renderGame() {
   syncResult();
+  if (session) fixModeForPhase(session.state);
   const me = app.me;
   const meName = session && me !== null ? session.state.players[me]?.name ?? null : null;
   const header = `
@@ -429,11 +476,17 @@ function renderGame() {
     root.innerHTML = header + renderStats(state, me);
     return;
   }
+  if (ui.view === 'ledger') {
+    root.innerHTML = header + renderLedgerView(state, me);
+    animateSpin();
+    return;
+  }
   const myBest = me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [];
   const edit = canEdit();
+  const editingMap = edit && ui.mode === 'map';
   root.innerHTML = `
     ${header}
-    <main class="table ${freshRoll ? 'fresh' : ''} ${edit && ui.mode === 'map' ? 'editing' : ''}">
+    <main class="table ${freshRoll ? 'fresh' : ''} ${editingMap ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">
           ${renderBoard(state, boardView(myBest))}
@@ -446,19 +499,29 @@ function renderGame() {
           </div>
         </div>
         ${edit ? renderToolbar(state, ui) : viewerNote(myBest)}
-        ${edit && ui.mode === 'map' ? renderMapEditor(state, ui) : ''}
       </div>
       <div class="col-side">
-        ${edit ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : ''}
+        ${editingMap
+          // Editing the map: the board gets the room, the editor sits beside it.
+          ? `${gameStarted(state) ? '' : renderStartCard(state)}${renderMapEditor(state, ui)}`
+          : `${edit ? (gameStarted(state) ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : renderStartCard(state)) : ''}
         ${renderResult(state, ui, me, myBest, edit) || (edit ? '' : '<section class="panel waiting"><p class="muted">Waiting for the next roll…</p></section>')}
         ${renderScoreboard(state, { isGM: edit, me })}
-        ${renderLog(state)}
+        ${renderLog(state)}`}
       </div>
     </main>
-    ${ui.showInvite && app.isGM && app.gameId && app.creds ? renderInvite(currentInviteLink(), app.gameId, app.creds.password, !app.lanUrl && isLocalhost()) : ''}`;
+    ${ui.showInvite && app.isGM && app.gameId && app.creds ? renderInvite(currentInviteLink(), app.gameId, app.creds.password, !app.lanUrl && isLocalhost()) : ''}
+    ${ui.rollEntry !== null && edit ? renderRollEntry(ui.rollEntry, state) : ''}`;
   freshRoll = false;
   animateSpin();
   if (ui.showInvite) void fillQr(currentInviteLink());
+  if (ui.rollEntry !== null) {
+    const input = root.querySelector<HTMLInputElement>('#roll-entry');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
   if (ui.focus) {
     const input = root.querySelector<HTMLInputElement>(`#kb-${ui.focus}`);
     input?.focus();
@@ -469,7 +532,8 @@ function renderGame() {
 
 function viewerNote(myBest: number[]): string {
   const best = myBest.length ? ` Your best ${myBest.length === 1 ? 'number is' : 'numbers are'} <b>${myBest.join(' and ')}</b>, ringed in gold.` : '';
-  return `<p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong> ` : ''}Only the game master can change the board.${best}</p>`;
+  const setting = session && !gameStarted(session.state) ? 'The game master is still setting up the board.' : 'Only the game master can change the board.';
+  return `<p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong> ` : ''}${setting}${best}</p>`;
 }
 
 function isLocalhost() {
@@ -505,12 +569,162 @@ function animateSpin() {
 /** Turning the board only redraws the board, so the angle box keeps focus and what's typed in it. */
 function redrawBoard() {
   const svg = root.querySelector('.board');
-  if (!svg || !session) return render();
+  if (!svg || !session || ui.view === 'ledger') return render();
   const myBest = app.me !== null ? playerOutlooks(session.state)[app.me]?.bestRolls ?? [] : [];
   svg.outerHTML = renderBoard(session.state, boardView(myBest));
   animateSpin();
   const input = root.querySelector<HTMLInputElement>('#rotation-input');
   if (input) input.value = String(ui.rotation);
+}
+
+// ── Ledger and replay ───────────────────────────────────────────────────────
+
+/** Replay works from the server's saved versions; each device replays on its own. */
+const replay = {
+  /** Ledger position shown, or null for the live game. */
+  index: null as number | null,
+  versions: null as SavedVersion[] | null,
+  fetchedAt: 0,
+  states: new Map<number, GameState>(),
+  playing: null as ReturnType<typeof setInterval> | null,
+  loading: false,
+  error: null as string | null,
+};
+const REPLAY_STEP_MS = 1200;
+
+const canReplay = () => app.online && !!app.gameId && !!app.creds?.password;
+
+function stopReplay() {
+  if (replay.playing) clearInterval(replay.playing);
+  replay.playing = null;
+  replay.index = null;
+  replay.error = null;
+}
+
+/** The game as it was right after ledger entry `index` (null while not loaded / not saved yet). */
+function replayState(index: number): GameState | null {
+  if (!session) return null;
+  const ledger = session.state.ledger ?? [];
+  const frames = frameVersions(ledger, replay.versions ?? []);
+  const v = frames[index];
+  if (v === null || v === undefined) return index === ledger.length - 1 ? session.state : null;
+  const saved = replay.states.get(v);
+  return saved ? { ...saved, ledger: ledger.slice(0, index + 1) } : null;
+}
+
+async function showReplayAt(index: number) {
+  if (!session || !canReplay() || !app.gameId || !app.creds) return;
+  const ledger = session.state.ledger ?? [];
+  if (!ledger.length) return;
+  replay.index = Math.max(0, Math.min(ledger.length - 1, index));
+  replay.error = null;
+  try {
+    // The list of saved versions grows during the game: refresh it now and then.
+    if (!replay.versions || Date.now() - replay.fetchedAt > 3000) {
+      replay.loading = true;
+      render();
+      replay.versions = (await api.gameHistory(app.gameId, app.creds.password)).versions;
+      replay.fetchedAt = Date.now();
+    }
+    const frames = frameVersions(ledger, replay.versions);
+    // Fetch this board plus the next stretch, so playing doesn't stall on every step.
+    const wanted = [...new Set(frames.slice(replay.index, replay.index + 40).filter((v): v is number => v !== null))]
+      .filter((v) => !replay.states.has(v));
+    if (wanted.length) {
+      replay.loading = true;
+      render();
+      const { states } = await api.historyStates(app.gameId, app.creds.password, wanted.slice(0, 60));
+      for (const s of states) replay.states.set(s.version, s.state);
+    }
+    if (frames[replay.index] === null && replay.index !== ledger.length - 1) {
+      replay.error = 'This point was never saved on the server (it happened before replay existed).';
+    }
+  } catch (err) {
+    replay.error = `Couldn't load the replay: ${(err as Error).message}`;
+  } finally {
+    replay.loading = false;
+  }
+  render();
+}
+
+function toggleReplayPlay() {
+  if (!session) return;
+  if (replay.playing) {
+    clearInterval(replay.playing);
+    replay.playing = null;
+    return render();
+  }
+  const last = (session.state.ledger?.length ?? 0) - 1;
+  if (last < 0) return;
+  const start = replay.index === null || replay.index >= last ? 0 : replay.index;
+  replay.playing = setInterval(() => {
+    if (replay.loading) return;
+    const next = (replay.index ?? -1) + 1;
+    if (!session || next > (session.state.ledger?.length ?? 0) - 1) {
+      clearInterval(replay.playing!);
+      replay.playing = null;
+      return render();
+    }
+    void showReplayAt(next);
+  }, REPLAY_STEP_MS);
+  void showReplayAt(start);
+}
+
+/** Game master: make the replayed point the live game again (an undoable change, written in the ledger). */
+async function rewindToReplay() {
+  if (!session || !canEdit() || replay.index === null) return;
+  const index = replay.index;
+  const past = replayState(index);
+  const entry = session.state.ledger?.[index];
+  if (!past || !entry) return;
+  if (!confirm(`Rewind the game to this point?\n\n"${entryText(entry, session.state.players)}"\n\nEverything after it is taken off the board. The ledger keeps a record, and Undo brings it all back.`)) return;
+  const restored = addEntries({ ...cloneState(past), ledger: session.state.ledger ?? [] }, [
+    { kind: 'rewind', text: `Game rewound to entry ${index + 1}: ${entryText(entry, session.state.players)}` },
+  ]);
+  session = commit(session, restored);
+  persist();
+  stopReplay();
+  ui.result = null;
+  ui.view = 'table';
+  ui.notice = 'Game rewound. Undo to go back.';
+  render();
+}
+
+function renderLedgerView(live: GameState, me: number | null): string {
+  const ledger = live.ledger ?? [];
+  const shown = replay.index !== null ? replayState(replay.index) ?? live : live;
+  const entry = replay.index !== null ? ledger[replay.index] : ledger[ledger.length - 1];
+  const myBest = me !== null ? playerOutlooks(shown)[me]?.bestRolls ?? [] : [];
+  const highlight = entry?.kind === 'roll' && entry.roll !== 7 ? entry.roll ?? null : null;
+  const replayBar = canReplay()
+    ? renderReplayBar({
+      index: replay.index,
+      total: ledger.length,
+      playing: !!replay.playing,
+      loading: replay.loading,
+      error: replay.error,
+      caption: entry ? entryText(entry, live.players) : 'Nothing has happened yet.',
+      canRewind: canEdit(),
+    })
+    : '<p class="hint">Replay needs the sync server (play together on your network). The ledger still records everything.</p>';
+  return `
+    <main class="table ledger-view">
+      <div class="col-board">
+        <div class="board-wrap">
+          ${renderBoard(shown, { mode: 'view', selectedHex: null, highlightRoll: highlight, rotation: ui.rotation, myBest })}
+          <div class="board-tools">
+            <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise">↺</button>
+            <label class="angle"><input id="rotation-input" type="number" inputmode="decimal" step="1" value="${ui.rotation}" aria-label="Board rotation in degrees"/><span>°</span></label>
+            <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise">↻</button>
+          </div>
+        </div>
+        ${replayBar}
+      </div>
+      <div class="col-side">
+        ${renderScoreboard(shown, { isGM: false, me })}
+        ${renderLedgerList(live, { filter: ui.ledgerFilter, current: replay.index, canReplay: canReplay() })}
+      </div>
+    </main>`;
 }
 
 // ── Rolling ─────────────────────────────────────────────────────────────────
@@ -532,6 +746,25 @@ function doRoll(roll: number) {
 
 // ── Forms ───────────────────────────────────────────────────────────────────
 
+function setupExtras() {
+  return { features: setup.features, map: setup.map, separateRed: ui.separateRed };
+}
+
+function setSeparateRed(on: boolean) {
+  ui.separateRed = on;
+  localStorage.setItem('settlers-counter/separate-red', on ? 'on' : 'off');
+}
+
+/** Apply the random-map choices from the setup form to a brand-new game. */
+function dealNewMap(state: GameState): GameState {
+  if (!setup.map.random) return state;
+  let next = state;
+  if (setup.map.terrain) next = shuffleTerrain(next);
+  if (setup.map.numbers) next = shuffleNumbers(next, { separateRed: ui.separateRed }).state;
+  if (setup.map.harbors && setup.features.harbors) next = shuffleHarbors(next);
+  return next;
+}
+
 function readSetupForm(form: HTMLFormElement) {
   const data = new FormData(form);
   setup.layout = (data.get('layout') as LayoutId) ?? setup.layout;
@@ -545,6 +778,22 @@ function readSetupForm(form: HTMLFormElement) {
   }
   const pw = data.get('password');
   if (typeof pw === 'string') setup.joinPassword = pw;
+  if (form.querySelector('input[name="roads"]')) {
+    setup.features = { roads: data.has('roads'), harbors: data.has('harbors') };
+  }
+  if (form.querySelector('input[name="mapStart"]')) {
+    const random = data.get('mapStart') === 'random';
+    // The detail boxes only exist while Random is chosen; keep earlier choices otherwise.
+    if (random && form.querySelector('input[name="randTerrain"]')) {
+      setup.map = {
+        random,
+        terrain: data.has('randTerrain'),
+        numbers: data.has('randNumbers'),
+        harbors: form.querySelector('input[name="randHarbors"]') ? data.has('randHarbors') : setup.map.harbors,
+      };
+      setSeparateRed(data.has('separateRed'));
+    } else setup.map = { ...setup.map, random };
+  }
   setup.count = Math.min(Math.max(count, def.minPlayers), def.maxPlayers);
 }
 
@@ -580,7 +829,10 @@ async function onSubmit(form: HTMLFormElement) {
         name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
         color: setup.colors[i],
       }));
-      const fresh: Session = { state: newGame(setup.layout, players), history: [], future: [] };
+      const created = addEntries(newGame(setup.layout, players, setup.features), [
+        { kind: 'created', text: `New game for ${players.length} players on the ${setup.layout === 'base' ? 'standard' : '5–6 player'} board` },
+      ]);
+      const fresh: Session = { state: withLedger(created, dealNewMap(created)), history: [], future: [] };
 
       if (!app.online) {
         session = fresh;
@@ -607,8 +859,8 @@ async function onSubmit(form: HTMLFormElement) {
         }
         return;
       }
-      Object.assign(ui, { mode: 'map', result: null, selectedPlayer: 0, notice: null, pendingRoll: null });
-      selectHex(0);
+      Object.assign(ui, { mode: editModeFor(session!.state), result: null, selectedPlayer: 0, notice: null, pendingRoll: null });
+      if (ui.mode === 'map') selectHex(nextIncompleteHex(session!.state, -1));
       app.screen = 'game';
       return render();
     }
@@ -688,6 +940,18 @@ root.addEventListener('change', (e) => {
     update(setAllowDistanceBreak(session.state, (el as HTMLInputElement).checked));
     ui.notice = null;
     render();
+  } else if (el.dataset.change === 'feature' && session) {
+    const feature = el.dataset.feature as Feature;
+    const on = (el as HTMLInputElement).checked;
+    update(setFeature(session.state, feature, on));
+    if (!on && ui.mode === feature) ui.mode = 'build';
+    ui.notice = on ? null : `${feature === 'roads' ? 'Roads' : 'Harbors'} hidden. They're kept, and come back when you turn this on again.`;
+    render();
+  } else if (el.dataset.change === 'replay-seek') {
+    if (replay.playing) toggleReplayPlay();
+    void showReplayAt(Number((el as HTMLInputElement).value));
+  } else if (el.dataset.change === 'separate-red') {
+    setSeparateRed((el as HTMLInputElement).checked);
   } else if (el.dataset.change === 'confirm-rolls') {
     ui.confirmRolls = (el as HTMLInputElement).checked;
     localStorage.setItem('settlers-counter/confirm-rolls', ui.confirmRolls ? 'on' : 'off');
@@ -719,6 +983,12 @@ function focusField(el: HTMLInputElement) {
 
 root.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
+  if (el.id === 'roll-entry' && session) {
+    el.value = el.value.replace(/\D/g, '').slice(0, 2);
+    ui.rollEntry = el.value;
+    root.querySelector('#roll-preview')!.innerHTML = renderRollPreview(el.value, session.state);
+    return;
+  }
   if (el.id !== 'kb-terrain') return;
   el.value = el.value.toUpperCase();
   const terrain = parseTerrainKey(el.value);
@@ -751,6 +1021,24 @@ function stepHex(state: GameState, from: number, dir: 1 | -1): number {
 
 root.addEventListener('keydown', (e) => {
   const el = e.target as HTMLElement;
+  if (el.id === 'roll-entry' && session) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const roll = parseRoll(ui.rollEntry ?? '');
+      if (roll === null) {
+        root.querySelector('#roll-preview')!.innerHTML = renderRollPreview(ui.rollEntry ?? '', session.state, true);
+        return;
+      }
+      ui.rollEntry = null;
+      doRoll(roll); // typing the number and pressing Enter is the confirmation
+      render();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      ui.rollEntry = null;
+      render();
+    }
+    return;
+  }
   if (el.id === 'rotation-input' && e.key === 'Enter') {
     e.preventDefault();
     el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -777,7 +1065,7 @@ root.addEventListener('keydown', (e) => {
     selectHex(next);
     ui.focus = entryFocus();
     ui.entryStatus = { kind: 'saved', text: `Hex ${hexId + 1} saved ✓` };
-    if (!wasComplete && mapComplete(session.state)) ui.notice = 'Map complete. Switch to Build to place settlements.';
+    if (!wasComplete && mapComplete(session.state)) ui.notice = mapDoneNotice(session.state);
     else if (next <= hexId) ui.notice = 'Back to the first hex.';
     render();
   } else if (e.key === 'Tab') {
@@ -794,7 +1082,7 @@ root.addEventListener('keydown', (e) => {
     selectHex(next);
     ui.focus = entryFocus();
     if (!e.shiftKey && next <= hexId) {
-      ui.notice = mapComplete(session.state) ? 'Map complete. Switch to Build to place settlements.' : 'Back to the first hex.';
+      ui.notice = mapComplete(session.state) ? mapDoneNotice(session.state) : 'Back to the first hex.';
     }
     render();
   } else if (e.key === 'Escape') {
@@ -833,6 +1121,12 @@ document.addEventListener('keydown', (e) => {
     render();
   } else if (ui.showInvite && e.key === 'Escape') {
     ui.showInvite = false;
+    render();
+  } else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && ui.rollEntry === null && !ui.showInvite && gameStarted(session.state)) {
+    // Start typing a roll: the entry box opens with this digit in it.
+    e.preventDefault();
+    ui.rollEntry = e.key;
+    ui.pendingRoll = null;
     render();
   }
 });
@@ -876,15 +1170,39 @@ root.addEventListener('click', (e) => {
     case 'close-invite':
       ui.showInvite = false;
       return render();
+    case 'close-roll-entry':
+      ui.rollEntry = null;
+      return render();
     case 'copy-invite': {
       const input = root.querySelector<HTMLInputElement>('#invite-link');
       if (input) void copyText(input).then((ok) => { (el as HTMLElement).textContent = ok ? 'Copied ✓' : 'Select & copy'; });
       return;
     }
     case 'view':
-      ui.view = d.view === 'stats' ? 'stats' : 'table';
+      ui.view = d.view === 'stats' || d.view === 'ledger' ? d.view : 'table';
+      if (ui.view !== 'ledger') stopReplay();
       window.scrollTo({ top: 0 });
       return render();
+    case 'ledger-filter':
+      ui.ledgerFilter = d.filter === 'all' || d.filter === 'rolls' ? d.filter : Number(d.filter);
+      return render();
+    case 'ledger-jump':
+      return void showReplayAt(Number(d.index));
+    case 'replay-live':
+      stopReplay();
+      return render();
+    case 'replay-play':
+      return toggleReplayPlay();
+    case 'replay-step': {
+      if (!session) return;
+      const last = (session.state.ledger?.length ?? 0) - 1;
+      const at = replay.index ?? last;
+      const to = d.to === 'first' ? 0 : d.to === 'last' ? last : d.to === 'prev' ? at - 1 : at + 1;
+      if (replay.playing) toggleReplayPlay();
+      return void showReplayAt(Math.max(0, Math.min(last, to)));
+    }
+    case 'replay-rewind':
+      return void rewindToReplay();
     case 'rotate':
       setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
       return redrawBoard();
@@ -931,6 +1249,43 @@ root.addEventListener('click', (e) => {
       ui.selectedPlayer = Number(d.player);
       break;
 
+    case 'select-harbor':
+      ui.harborKind = d.kind as HarborKind;
+      break;
+
+    case 'start-game':
+      if (!mapComplete(state)) break;
+      update(startGame(state));
+      ui.mode = 'build';
+      ui.selectedHex = null;
+      ui.notice = 'Game on! You can still edit the map until the first build.';
+      break;
+
+    case 'shuffle': {
+      if (mapLocked(state)) break;
+      const opts = { separateRed: ui.separateRed };
+      const r = d.what === 'terrain' ? { state: shuffleTerrain(state), redsTouch: false }
+        : d.what === 'numbers' ? shuffleNumbers(state, opts)
+        : d.what === 'harbors' ? { state: shuffleHarbors(state), redsTouch: false }
+        : shuffleMap(state, opts);
+      update(r.state);
+      ui.notice = r.redsTouch
+        ? "Shuffled, but some 6s and 8s still touch. Shuffle again, or Undo to go back."
+        : `Shuffled ${d.what === 'both' ? 'terrain and numbers' : d.what}. Undo to go back.`;
+      if (ui.selectedHex !== null) selectHex(ui.selectedHex); // refresh the keyboard entry boxes
+      break;
+    }
+
+    case 'edge': {
+      const key = d.key!;
+      if (ui.mode === 'roads') {
+        update(state.roads?.[key] === ui.selectedPlayer ? removeRoad(state, key) : placeRoad(state, key, ui.selectedPlayer));
+      } else if (ui.mode === 'map') update(toggleHarbor(state, key, ui.harborKind));
+      else if (ui.mode === 'remove') update(removeRoad(state, key));
+      noteLock(state);
+      break;
+    }
+
     case 'hex': {
       const id = Number(d.hex);
       if (ui.mode === 'map') selectHex(id);
@@ -948,6 +1303,7 @@ root.addEventListener('click', (e) => {
           ui.notice = 'Too close to another building. Tick "Allow distance-rule breaks" to place it anyway.';
         } else update(placeBuilding(state, d.key!, ui.selectedPlayer));
       } else if (ui.mode === 'remove') update(removeBuilding(state, d.key!));
+      noteLock(state);
       break;
 
     case 'terrain': {
@@ -962,7 +1318,7 @@ root.addEventListener('click', (e) => {
       if (ui.selectedHex === null) break;
       update(setHexNumber(state, ui.selectedHex, Number(d.num)));
       selectHex(nextIncompleteHex(session.state, ui.selectedHex));
-      if (ui.selectedHex === null) ui.notice = 'Map complete — switch to Build to place settlements.';
+      if (ui.selectedHex === null) ui.notice = mapDoneNotice(session.state);
       break;
 
     case 'award': {
