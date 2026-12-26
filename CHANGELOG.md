@@ -1,3 +1,9 @@
+## [0.5.0](https://github.com/MartinSimango/settlers-counter/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+### Features
+
+* ledger with replay, roads and harbors, random maps and start game ([307b90d](https://github.com/MartinSimango/settlers-counter/commit/307b90d034e543f3ebd02678e4dfbfceb785961e))
+
 ## [0.4.0](https://github.com/MartinSimango/settlers-counter/compare/v0.3.0...v0.4.0) (2026-12-26)
 
 ### Features
