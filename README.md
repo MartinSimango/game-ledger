@@ -2,6 +2,8 @@
 
 **An open-source ledger for hex-tile settling board games, played in person.** MIT licensed.
 
+Hex Ledger is designed as an in-person companion ledger for games like Catan.
+
 **▶ Use it now: https://martinsimango.github.io/hex-ledger/**. No install, no account, works on your phone.
 
 You play on your real board, with real dice and real cards. Hex Ledger sits beside the table and **writes the game down**: every roll and who received what, every settlement, city, road and harbor, every robber move and award. So nobody has to rely on memory, and **no resource card gets missed or miscounted**. Anyone can open the ledger to settle "wait, did I get paid for that 8?", and the game can be **replayed** afterwards, board and all.
