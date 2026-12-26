@@ -1,3 +1,14 @@
+## [0.4.0](https://github.com/MartinSimango/settlers-counter/compare/v0.3.0...v0.4.0) (2026-12-26)
+
+### Features
+
+* game master and players with join links ([fc1bdd0](https://github.com/MartinSimango/settlers-counter/commit/fc1bdd0850f0cec1171ac1ac7821a151e56473d5))
+* undo and redo, plus victory points ([0cf14bc](https://github.com/MartinSimango/settlers-counter/commit/0cf14bc62683d4253ba2411562ed81594bdf9298))
+
+### Bug Fixes
+
+* keep development off the LAN port so players' pages don't reload ([d5258df](https://github.com/MartinSimango/settlers-counter/commit/d5258df1af888022de1bdff13f24c15d48bc50fb))
+
 ## [0.3.0](https://github.com/MartinSimango/settlers-counter/compare/v0.2.0...v0.3.0) (2026-12-26)
 
 ### Features
