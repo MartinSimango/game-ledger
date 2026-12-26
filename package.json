@@ -1,0 +1,23 @@
+{
+  "name": "roll-ledger",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Unofficial table companion for hex-tile settling board games: enter the board and the dice, get each player's resource payout.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MartinSimango/roll-ledger.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
