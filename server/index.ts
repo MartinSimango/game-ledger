@@ -1,5 +1,5 @@
 /**
- * Sync server for Settlers Counter.
+ * Sync server for Hex Ledger.
  *
  * Holds any number of games in Postgres. Each game has a join password (players can
  * watch) and a game-master password (only the GM can change the game). Every change
@@ -380,5 +380,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Settlers Counter sync server on http://${HOST}:${PORT}${STATIC_DIR ? ` (serving ${STATIC_DIR})` : ''}`);
+  console.log(`Hex Ledger sync server on http://${HOST}:${PORT}${STATIC_DIR ? ` (serving ${STATIC_DIR})` : ''}`);
 });

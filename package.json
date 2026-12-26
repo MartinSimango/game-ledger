@@ -1,12 +1,12 @@
 {
-  "name": "settlers-counter",
+  "name": "hex-ledger",
   "private": true,
   "version": "0.1.0",
-  "description": "Unofficial table companion for hex-tile settling board games: enter the board and the dice, get each player's resource payout.",
+  "description": "A ledger for hex-tile settling board games played in person: every roll, build and payout written down so nothing at the table is missed or miscounted, with replay.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/MartinSimango/settlers-counter.git"
+    "url": "https://github.com/MartinSimango/hex-ledger.git"
   },
   "type": "module",
   "scripts": {

@@ -38,6 +38,7 @@ import { addEntries, withLedger } from './engine/ledger';
 import { shuffleHarbors, shuffleMap, shuffleNumbers, shuffleTerrain } from './engine/random';
 import { frameVersions, type SavedVersion } from './replay';
 import { playerOutlooks } from './engine/stats';
+import { local, session as tabStore } from './store';
 import { forgetGmPassword, type GameCreds, getCreds, knownGames, saveCreds, suggestPassword } from './identity';
 import * as api from './net/api';
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
@@ -112,16 +113,16 @@ const ui: UIState = {
   pendingRoll: null,
   rollEntry: null,
   endGame: null,
-  separateRed: localStorage.getItem('settlers-counter/separate-red') !== 'off',
-  confirmRolls: localStorage.getItem('settlers-counter/confirm-rolls') !== 'off',
+  separateRed: local.get('separate-red') !== 'off',
+  confirmRolls: local.get('confirm-rolls') !== 'off',
   showInvite: false,
   backup: null,
   view: 'table',
   ledgerFilter: 'all',
   rotation: loadRotation(),
-  tilt: normalizeTilt(Number(localStorage.getItem('settlers-counter/tilt-deg'))),
-  dim: localStorage.getItem('settlers-counter/view3d') === '3d' ? '3d' : '2d',
-  entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
+  tilt: normalizeTilt(Number(local.get('tilt-deg'))),
+  dim: local.get('view3d') === '3d' ? '3d' : '2d',
+  entryFields: (local.get('entry-fields') as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
 };
@@ -141,9 +142,9 @@ const canEdit = () => !app.online || app.isGM;
 
 /** Rotation in degrees. Older versions stored 60° steps (0–5) under another key. */
 function loadRotation(): number {
-  const deg = localStorage.getItem('settlers-counter/rotation-deg');
+  const deg = local.get('rotation-deg');
   if (deg !== null) return normalizeDegrees(Number(deg));
-  return normalizeDegrees((Number(localStorage.getItem('settlers-counter/rotation')) || 0) * 60);
+  return normalizeDegrees((Number(local.get('rotation')) || 0) * 60);
 }
 
 // ── 3D board (loaded on demand) ─────────────────────────────────────────────
@@ -162,7 +163,7 @@ const glOk = (() => {
 
 function loadCamera() {
   try {
-    return JSON.parse(localStorage.getItem('settlers-counter/camera3d') ?? 'null');
+    return JSON.parse(local.get('camera3d') ?? 'null');
   } catch {
     return null;
   }
@@ -173,7 +174,7 @@ function ensure3d(): Promise<void> {
     .then((mod) => {
       board3d = new mod.Board3D({
         onPick: (pick) => runAction(pick),
-        onCamera: (camera) => localStorage.setItem('settlers-counter/camera3d', JSON.stringify(camera)),
+        onCamera: (camera) => local.set('camera3d', JSON.stringify(camera)),
         savedCamera: loadCamera(),
       });
       (window as unknown as { __board3d?: Board3DInstance }).__board3d = board3d; // handy for tests
@@ -203,7 +204,7 @@ function sync3d(state: GameState, view: { mode: Mode; highlightRoll: number | nu
 
 function setTilt(degrees: number) {
   ui.tilt = normalizeTilt(degrees);
-  localStorage.setItem('settlers-counter/tilt-deg', String(ui.tilt));
+  local.set('tilt-deg', String(ui.tilt));
 }
 
 /** Rotation and tilt controls over the board (both per device), or the 3D view's controls. */
@@ -248,7 +249,7 @@ function setRotation(degrees: number) {
   if (!delta) return false;
   ui.rotation = next;
   spin = delta;
-  localStorage.setItem('settlers-counter/rotation-deg', String(next));
+  local.set('rotation-deg', String(next));
   return true;
 }
 
@@ -502,8 +503,8 @@ async function connect() {
   const top = session?.state.rollLog[0];
   if (top) ui.result = rollResult(top);
 
-  if (sessionStorage.getItem('settlers-counter/just-created') === id) {
-    sessionStorage.removeItem('settlers-counter/just-created');
+  if (tabStore.get('just-created') === id) {
+    tabStore.remove('just-created');
     ui.showInvite = true;
   }
   app.screen = !app.isGM && creds.playerIndex === undefined ? 'who' : 'game';
@@ -868,7 +869,7 @@ function setupExtras() {
 
 function setSeparateRed(on: boolean) {
   ui.separateRed = on;
-  localStorage.setItem('settlers-counter/separate-red', on ? 'on' : 'off');
+  local.set('separate-red', on ? 'on' : 'off');
 }
 
 /** Apply the random-map choices from the setup form to a brand-new game. */
@@ -967,7 +968,7 @@ async function onSubmit(form: HTMLFormElement) {
         try {
           const { id } = await api.createGame(pw.password, pw.gmPassword, fresh);
           saveCreds(id, { password: pw.password, gmPassword: pw.gmPassword, title: describeShort(fresh) });
-          sessionStorage.setItem('settlers-counter/just-created', id);
+          tabStore.set('just-created', id);
           location.href = `?game=${encodeURIComponent(id)}`;
         } catch (err) {
           app.error = (err as Error).message;
@@ -1009,7 +1010,7 @@ async function onSubmit(form: HTMLFormElement) {
       try {
         await api.claimGame(app.gameId, pw.password, pw.gmPassword);
         saveCreds(app.gameId, { password: pw.password, gmPassword: pw.gmPassword });
-        sessionStorage.setItem('settlers-counter/just-created', app.gameId);
+        tabStore.set('just-created', app.gameId);
         return connect();
       } catch (err) {
         app.error = (err as Error).message;
@@ -1074,7 +1075,7 @@ root.addEventListener('change', (e) => {
     setSeparateRed((el as HTMLInputElement).checked);
   } else if (el.dataset.change === 'confirm-rolls') {
     ui.confirmRolls = (el as HTMLInputElement).checked;
-    localStorage.setItem('settlers-counter/confirm-rolls', ui.confirmRolls ? 'on' : 'off');
+    local.set('confirm-rolls', ui.confirmRolls ? 'on' : 'off');
     ui.pendingRoll = null;
     render();
   }
@@ -1362,10 +1363,10 @@ function runAction(d: ActionData) {
       return redrawBoard();
     case 'dim':
       ui.dim = d.dim === '3d' && glOk ? '3d' : '2d';
-      localStorage.setItem('settlers-counter/view3d', ui.dim);
+      local.set('view3d', ui.dim);
       return render();
     case 'reset-3d':
-      localStorage.removeItem('settlers-counter/camera3d');
+      local.remove('camera3d');
       board3d?.resetView(ui.rotation);
       return;
   }
@@ -1526,7 +1527,7 @@ function runAction(d: ActionData) {
 
     case 'entry-mode':
       ui.entryFields = d.fields as EntryFields;
-      localStorage.setItem('settlers-counter/entry-fields', ui.entryFields);
+      local.set('entry-fields', ui.entryFields);
       ui.entryStatus = null;
       // Numbers-only can't start on a desert.
       if (ui.selectedHex !== null && ui.entryFields === 'number' && state.hexes[ui.selectedHex].terrain === 'desert') {

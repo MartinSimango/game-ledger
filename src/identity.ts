@@ -1,3 +1,4 @@
+import { local } from './store';
 /**
  * What this device knows about each online game: the passwords it joined with and
  * who the person holding it is. Kept in localStorage, never sent anywhere else.
@@ -13,11 +14,11 @@ export interface GameCreds {
   lastSeen?: number;
 }
 
-const KEY = 'settlers-counter/games';
+const KEY = 'games';
 
 function readAll(): Record<string, GameCreds> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {};
+    return JSON.parse(local.get(KEY) ?? '{}') ?? {};
   } catch {
     return {};
   }
@@ -25,7 +26,7 @@ function readAll(): Record<string, GameCreds> {
 
 function writeAll(all: Record<string, GameCreds>) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(all));
+    local.set(KEY, JSON.stringify(all));
   } catch {
     // storage full / unavailable: the game still works for this visit
   }

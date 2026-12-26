@@ -92,9 +92,9 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
   return `
   <main class="setup">
     <div class="setup-card">
-      <p class="eyebrow">Table companion</p>
-      <h1>Settlers Counter</h1>
-      <p class="lede">Copy your real board in, call out the dice, and see what every player collects.</p>
+      <p class="eyebrow">In-person game ledger</p>
+      <h1>Hex Ledger</h1>
+      <p class="lede">Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.</p>
       <form id="setup-form">
         <fieldset class="layout-pick">
           <legend>Board</legend>
@@ -123,7 +123,7 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
         <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : 'Lay out the board →'}</button>
         ${opts.restart ? '<p class="hint-dark">Same game code and passwords, so everyone stays connected.</p><button type="button" class="btn ghost-dark" data-action="cancel-restart">Cancel</button>' : ''}
       </form>
-      <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/settlers-counter" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
+      <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/hex-ledger" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
     </div>
   </main>`;
 }
@@ -201,7 +201,7 @@ export function renderHeader(o: HeaderOptions): string {
     : '';
   return `
   <header class="topbar">
-    <h1><a href="./" class="home-link" title="All games">Settlers Counter</a></h1>
+    <h1><a href="./" class="home-link" title="All games">Hex Ledger</a></h1>
     ${o.syncStatus}
     <nav class="views" role="tablist" aria-label="Screen">
       <button class="${o.view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${o.view === 'table'}">Table</button>

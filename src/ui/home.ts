@@ -11,7 +11,7 @@ function errorLine(error: string | null | undefined): string {
 }
 
 export function renderLoading(): string {
-  return card(`<p class="eyebrow">Table companion</p><h1>Settlers Counter</h1><p class="lede">Connecting…</p>`);
+  return card(`<p class="eyebrow">In-person game ledger</p><h1>Hex Ledger</h1><p class="lede">Connecting…</p>`);
 }
 
 export function renderHome(known: { id: string; creds: GameCreds }[], error: string | null): string {
@@ -28,9 +28,9 @@ export function renderHome(known: { id: string; creds: GameCreds }[], error: str
       </section>`
     : '';
   return card(`
-    <p class="eyebrow">Table companion</p>
-    <h1>Settlers Counter</h1>
-    <p class="lede">Copy your real board in, call out the dice, and see what every player collects.</p>
+    <p class="eyebrow">In-person game ledger</p>
+    <h1>Hex Ledger</h1>
+    <p class="lede">Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.</p>
     ${errorLine(error)}
     <section class="home-section">
       <button class="btn primary big" data-action="go-create">Start a new game →</button>

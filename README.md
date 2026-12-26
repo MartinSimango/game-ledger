@@ -1,18 +1,24 @@
-# Settlers Counter
+# Hex Ledger
 
-**An open-source, vibe-coded resource counter for CATAN-style board games.** MIT licensed.
+**An open-source, vibe-coded ledger for hex-tile settling board games, played in person.** MIT licensed. *(Formerly "Settlers Counter".)*
 
-**▶ Use it now: https://martinsimango.github.io/settlers-counter/**. No install, no account, works on your phone.
+**▶ Use it now: https://martinsimango.github.io/hex-ledger/**. No install, no account, works on your phone.
 
-You play on your real board with real dice. Settlers Counter answers one question every turn: **"what does everyone get for this roll?"** Copy your board in once, add settlements and cities as players build them, and tap the number each time someone rolls.
+You play on your real board, with real dice and real cards. Hex Ledger sits beside the table and **writes the game down**: every roll and who received what, every settlement, city, road and harbor, every robber move and award. So nobody has to rely on memory, and **no resource card gets missed or miscounted**. Anyone can open the ledger to settle "wait, did I get paid for that 8?", and the game can be **replayed** afterwards, board and all.
 
-It's a counter, not a game. It deliberately **doesn't track anyone's hand or the bank**: resources are secret at the table, so the app only shows what each roll produces and assumes the bank never runs out.
+It keeps the in-person feel on purpose. It **doesn't track anyone's hand or the bank**: cards stay secret at the table, so the ledger records what each roll *produced*, not what's in anyone's hand. That also means a replay shows the board, rolls and payouts, not hands.
 
-![Settlers Counter after rolling an 8: the producing hexes are highlighted and each player's payout is listed](docs/screenshot.png)
+![Hex Ledger after rolling an 8: the producing hexes are highlighted and each player's payout is listed](docs/screenshot.png)
 
 > Built with [Claude Code](https://claude.com/claude-code): the code was written by prompting, then checked by tests and by driving the app in a browser.
 
 ## Features
+
+### Ledger and replay
+- **Ledger tab, for everyone:** a plain-language record of the whole game, newest first: "Blue built a settlement on Ore 9 · Wheat 3 · Wood 3 (2:1 wheat harbor)", "Red built a road", "8 rolled: Red received +1 Wheat", "Orange took Largest army", plus map edits, harbors, robber moves and the game start. Filter by player or show only rolls.
+- **Replay:** tap any entry to see the board and scoreboard exactly as they were at that moment, step back and forward, drag the slider, or press ▶ Play to watch the game unfold. Each device replays on its own, so it doesn't disturb the table.
+- **Rewind (game master):** from a replayed point, **Rewind the game to here** makes it the live game again. The ledger records the rewind, and Undo brings everything back.
+- Replay uses the copies the sync server keeps of every save. On the one-device version you still get the ledger, but not replay.
 
 ### Board setup
 - **Room to work:** in Edit map the board takes most of the screen, with the editor beside it.
@@ -64,12 +70,6 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 - **Most rolled numbers:** a chart of how often each number has come up, with what fair dice would have produced so far, plus totals for rolls, the most rolled number and sevens.
 - **Who gains on each roll:** a grid of what every player would collect on each number with the board as it stands (robber included). Each player's best number is outlined, there's a best number for the whole table, and an average number of cards per dice roll for each player. Hover over or tap a cell for the resource breakdown.
 
-### Ledger and replay
-- **Ledger tab, for everyone:** a plain-language record of the whole game, newest first: "Blue built a settlement on Ore 9 · Wheat 3 · Wood 3 (2:1 wheat harbor)", "Red built a road", "8 rolled: Red received +1 Wheat", "Orange took Largest army", plus map edits, harbors, robber moves and the game start. Filter by player or show only rolls.
-- **Replay:** tap any entry to see the board and scoreboard exactly as they were at that moment, step back and forward, drag the slider, or press ▶ Play to watch the game unfold. Each device replays on its own, so it doesn't disturb the table.
-- **Rewind (game master):** from a replayed point, **Rewind the game to here** makes it the live game again. The ledger records the rewind, and Undo brings everything back.
-- Replay uses the copies the sync server keeps of every save. On the one-device version you still get the ledger, but not replay.
-
 ### Points
 - **Sorted scoreboard everyone can see:** highest score first. Points: settlements 1, cities 2, plus 2 each for **largest army** and **longest road**. The game master assigns those with a tap, and a second tap takes the award away. Shows a progress bar to 10 and who's leading.
 - Victory-point dev cards stay secret, as in the real game.
@@ -91,15 +91,15 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 
 ### Deliberately left out
 - **Hands and the bank.** Players keep their cards secret, so the app doesn't count them, and the bank is treated as unlimited.
-- **Trading, dev cards, victory-point cards.** None of these change what a roll produces.
+- **Trading, dev cards, victory-point cards.** None of these change what a roll produces, and they're part of the in-person game.
 
 ## Run it locally
 
 Requires Node 18+.
 
 ```bash
-git clone https://github.com/MartinSimango/settlers-counter.git
-cd settlers-counter
+git clone https://github.com/MartinSimango/hex-ledger.git
+cd hex-ledger
 npm install
 npm run dev          # http://localhost:5173
 ```
@@ -170,14 +170,14 @@ The game logic in `src/engine/` doesn't touch the DOM. Every action takes a stat
 | [uxjulia/catan-tracker](https://gh.r-mj.com/uxjulia/catan-tracker) | Web app that maps tiles to numbers and logs what each roll produced, with a roll chart. Tracks tiles, not each player's share. |
 | [owanturist/catanstat](https://awesome.ecosyste.ms/projects/github.com%2Fowanturist%2Fcatanstat) | Game statistics tracker (TypeScript). |
 | [psalaets/catally](https://github.com/psalaets/catally) | Tap the number token each time it's rolled, and it graphs the results. |
-| [Catanatron](https://pypi.org/project/catanatron) | Python game engine with a strong AI player. A full game, not a table companion. |
+| [Catanatron](https://pypi.org/project/catanatron) | Python game engine with a strong AI player. A full game, not an in-person ledger. |
 | [JSettlers2](https://github.com/jdmonin/JSettlers2) | Long-running Java client and server for playing online against people or AI. |
 
 Contributions are welcome.
 
 ## Disclaimer
 
-Settlers Counter is an unofficial fan project. It is not affiliated with, endorsed by, or sponsored by CATAN GmbH or CATAN Studio. CATAN is a trademark of CATAN GmbH. This project contains no official artwork or rules text. You need your own copy of the game to play.
+Hex Ledger is an unofficial fan project. It is not affiliated with, endorsed by, or sponsored by CATAN GmbH or CATAN Studio. CATAN is a trademark of CATAN GmbH. This project contains no official artwork or rules text. You need your own copy of the game to play.
 
 ## License
 

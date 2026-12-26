@@ -1,4 +1,6 @@
 # Postgres for live sync. Bound to localhost only; the Node server is what devices talk to.
+# Names below still say "settlers" on purpose: renaming the project, volume or database would
+# start a new empty database and orphan every saved game. They are internal and never shown.
 name: settlers-counter
 
 services:
