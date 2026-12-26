@@ -38,6 +38,7 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 
 ### Rolling
 - **Number pad from 2 to 12:** tap what was rolled.
+- **Confirm before paying out** (on by default): tapping a number selects it, and **Confirm** or `Enter` pays it out. `Esc` cancels, so a mis-tap costs nothing. Switch it off to pay out on the first tap.
 - **Payout card:** shows what each player collects. Settlements get 1, cities get 2.
 - **Rolled number highlighted:** matching tokens turn gold and pulse, the hexes that pay glow, and the rest of the board fades back.
 - **Robber:** a hex with the robber on it pays nothing, and the payout card shows who it blocked. On a 7 you're asked to move the robber.
@@ -47,14 +48,21 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 - **Most rolled numbers:** a chart of how often each number has come up, with what fair dice would have produced so far, plus totals for rolls, the most rolled number and sevens.
 - **Who gains on each roll:** a grid of what every player would collect on each number with the board as it stands (robber included). Each player's best number is outlined, there's a best number for the whole table, and an average number of cards per dice roll for each player. Hover over or tap a cell for the resource breakdown.
 
-### Live sync (optional)
-- Run the small sync server on one computer and **every phone, tablet and laptop on your Wi-Fi shares the same game**. A roll tapped on any device shows the payout card on all of them, and so do builds, robber moves and undo.
-- The shared game is kept in **PostgreSQL (in Docker)**, so it survives restarts.
-- The first device to connect uploads its saved game, so a map you've already entered isn't lost.
-- A badge in the header shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages).
+### Points
+- **Scoreboard everyone can see:** settlements 1, cities 2, plus 2 each for **largest army** and **longest road**. The game master assigns those with a tap, and a second tap takes the award away. Shows a progress bar to 10 and who's leading.
+- Victory-point dev cards stay secret, as in the real game.
+
+### Game master and players (with the sync server)
+- **The game master runs the game.** They create it, enter the player names, lay out the map, place buildings, move the robber and confirm every roll. Nobody else can change anything; the server refuses edits without the game-master password.
+- **Joining:** the game master's **Invite** shows a QR code and a link with the password built in. Scan it, pick your name, and you're in. You can also type the game code and password on the home screen.
+- **Players** see the live board (and can rotate their own view), every payout, the scoreboard and the Stats tab. Their own row is marked **You**, their best numbers are ringed in gold on the board, and when one of them comes up the payout card says **⭐ Your best number!**
+- **Two passwords per game:** a join password for players, and a game-master password that lets the GM take control from any device (a new phone, a cleared browser).
+- **Anyone can start their own game** from the home screen and run it as game master. One server can host many games at once, each with its own code.
+- **New game** (game master) starts a fresh game under the same code and passwords, so everyone stays connected. The previous game stays one undo away.
+- The game is stored in **PostgreSQL (in Docker)**, so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
 
 ### Housekeeping
-- **Undo** for your last 50 actions, shared between devices when live sync is on.
+- **Undo and redo** for the last 50 actions (`⌘Z` / `⇧⌘Z`, or Ctrl on Windows and Linux), seen on every device.
 - **Auto-save:** the game is stored in your browser, so a refresh or a closed tab doesn't lose it.
 - **Works on phones, tablets and laptops.**
 
@@ -80,23 +88,23 @@ npm test             # unit tests (Vitest)
 npm run build        # type-check + production build into dist/
 ```
 
-### Live sync on your local network
+### Play together on your local network
 
 Needs Docker (Docker Desktop or OrbStack).
 
 ```bash
-npm run dev:sync     # starts Postgres in Docker, the sync server and the app
+npm start            # Postgres in Docker + production build + server on port 5173
 ```
 
-Then open `http://<this computer's IP>:5173` on every device on the same Wi-Fi. On macOS, `ipconfig getifaddr en0` prints the IP.
+Open `http://<this computer's IP>:5173` (on macOS, `ipconfig getifaddr en0` prints the IP), tap **Start a new game**, and use **Invite** to get everyone else in.
 
-- **Open it on the device that already has your map first.** If the server has no game yet, that device's saved game becomes the shared one.
-- `npm start` does the same with a production build (one Node process serves the app and the sync API on port 5173).
 - Postgres listens on `127.0.0.1:5434` only. Devices talk to the Node server, never to the database directly.
-- There's no login: **anyone on your network who opens the address can change the game.** It's meant for your own Wi-Fi at the table, not the internet.
-- To wipe the shared game, press **New game**, or delete the data with `docker compose down -v`.
-- **Your game is never replaced silently.** If a device receives a *different* game from the one it has saved (say, someone started a new game elsewhere), it keeps its own as a backup and shows a banner with **Use this device's game for everyone**. That can be undone too.
-- To try things out without touching the real game, run a second server on its own game slot, e.g. `npm run build && GAME_ID=test PORT=3099 STATIC_DIR=dist node server/index.ts`, and open port 3099.
+- Passwords are stored salted and hashed (scrypt), and repeated wrong guesses are slowed down. The connection is plain HTTP, so it's meant for your own Wi-Fi at the table, not the internet.
+- The password in an invite link sits after `#`, so it's never sent to the server or written to its logs, and it's removed from the address bar once you've joined.
+- Games saved before game masters existed show **Become the game master** the first time they're opened: set the two passwords and carry on with the same board.
+- `docker compose down -v` deletes every game.
+
+**Developing:** `npm run dev:sync` runs a separate dev server on `http://localhost:5199` with live reload, backed by its own sync server on port 3099. It never touches the LAN port, so code changes don't reload anyone's game. (Earlier versions served the LAN game from the dev server, and every code change refreshed every player's page.)
 
 ## How it's built
 
@@ -107,15 +115,18 @@ src/
   board/       hex layouts and geometry (corner sharing and adjacency for the distance rule)
   engine/      pure game logic: production, actions, undo, keyboard entry
   ui/          board renderer and panels
-  sync.ts      live sync client: load, push with version check, receive updates (SSE)
+  sync.ts      live sync for one game: join, receive updates (SSE), GM saves with version check
+  net/api.ts   typed calls to the server
+  identity.ts  per-game passwords and "who am I" on this device
   main.ts      app state and event handling
 server/
-  index.ts     sync server: one shared game in Postgres, pushed to all browsers over SSE
+  index.ts     sync server: many games in Postgres, join / GM passwords, pushes changes over SSE
+  auth.ts      password hashing, game codes, brute-force limiter
 docker-compose.yml   Postgres for the sync server
 tests/         Vitest specs for the engine
 ```
 
-Every save sends the version it was based on. If another device saved first, the server refuses (HTTP 409) and the device switches to the newer game, so two people tapping at once never overwrite each other silently.
+Only the game master's device saves, and every save sends the version it was based on. If another game-master device saved first, the server refuses (HTTP 409) and the device switches to the newer game, so nothing is overwritten silently.
 
 The game logic in `src/engine/` doesn't touch the DOM. Every action takes a state and returns a new one, which makes undo and testing straightforward.
 
