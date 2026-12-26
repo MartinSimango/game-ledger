@@ -1,12 +1,14 @@
-# Roll Ledger
+# Settlers Counter
 
 **An open-source, vibe-coded resource counter for CATAN-style board games.** MIT licensed.
 
-You play on your real board with real dice. Roll Ledger is the bookkeeper next to it: copy your board in once, add settlements and cities as players build them, and tap the number each time someone rolls. It shows exactly what every player should collect.
+**▶ Use it now: https://martinsimango.github.io/settlers-counter/**. No install, no account, works on your phone.
 
-For now it only counts resources. It doesn't play the game for you, and it isn't trying to.
+You play on your real board with real dice. Settlers Counter answers one question every turn: **"what does everyone get for this roll?"** Copy your board in once, add settlements and cities as players build them, and tap the number each time someone rolls.
 
-![Roll Ledger after rolling an 8: the producing hexes are highlighted and each player's payout is listed](docs/screenshot.png)
+It's a counter, not a game. It deliberately **doesn't track anyone's hand or the bank**: resources are secret at the table, so the app only shows what each roll produces and assumes the bank never runs out.
+
+![Settlers Counter after rolling an 8: the producing hexes are highlighted and each player's payout is listed](docs/screenshot.png)
 
 > Built with [Claude Code](https://claude.com/claude-code): the code was written by prompting, then checked by tests and by driving the app in a browser.
 
@@ -18,7 +20,7 @@ For now it only counts resources. It doesn't play the game for you, and it isn't
 - **Keyboard entry:** type a letter, press `Tab`, type the number, press `Enter`. Enter saves the hex and moves to the next one, row by row.
   - Letters: `W` wood (or `L`), `B` brick (or `C`), `S` sheep, `G` wheat (grain), `O` ore, `D` desert.
   - Three modes: **Letter + number**, **Letters only** or **Numbers only**. Lay out all the tiles first and do the number tokens in a second pass, just like at the table. Numbers-only mode skips deserts.
-  - Unsaved typing can't be lost by accident: `Tab` won't leave a hex until you press `Enter` (or `Esc` to undo your typing). `Shift+Tab` goes back one hex.
+  - `Tab` skips a hex and `Shift+Tab` goes back. Typing you haven't saved can't be lost by accident: press `Enter` to save it or `Esc` to undo it.
   - Mistakes are caught (unknown letters, a 7 token, numbers outside 2–12).
 - **Tap entry:** on a phone or tablet, tap a hex and pick its terrain and number from buttons.
 - **Tile counts:** counters show how many of each terrain and number a standard set has, so you notice when one is missing or doubled.
@@ -33,41 +35,37 @@ For now it only counts resources. It doesn't play the game for you, and it isn't
 
 ### Rolling
 - **Number pad from 2 to 12:** tap what was rolled.
-- **Payout card:** shows each player's cards for that roll. Settlements get 1, cities get 2.
+- **Payout card:** shows what each player collects. Settlements get 1, cities get 2.
 - **Rolled number highlighted:** matching tokens turn gold and pulse, the hexes that pay glow, and the rest of the board fades back.
 - **Robber:** a hex with the robber on it pays nothing, and the payout card shows who it blocked. On a 7 you're asked to move the robber.
-- **Bank shortage rule:** if the bank can't pay everyone owed a resource, nobody gets it. If only one player is owed it, they get whatever is left. The payout card says when this happens.
-
-### Hands and bank
-- **Running hand totals** for every player, with `−` / `+` buttons for discards, steals, trades and port swaps. Every card moves between a hand and the bank, so the totals always add up.
-- **Spend buttons** for road, settlement, city and dev card take the cost from the player's hand and return it to the bank. They're greyed out when the player can't afford it.
-- **Bank tracker** (19 of each resource, or 24 on the 5–6 player board) that warns when a resource is running low.
+- **Roll log:** what each roll paid out, plus a chart of how often each number has come up.
 
 ### Housekeeping
-- **Roll log** with a chart of how often each number has come up.
 - **Undo** for your last 50 actions.
 - **Auto-save:** the game is stored in your browser, so a refresh or a closed tab doesn't lose it.
-- **Works on phones, tablets and laptops.** No account, no server, nothing to install.
+- **Works on phones, tablets and laptops.** Everything runs in the browser; there's no server.
 
-## Getting started
+### Deliberately left out
+- **Hands and the bank.** Players keep their cards secret, so the app doesn't count them, and the bank is treated as unlimited.
+- **Roads, trading, dev cards, victory points.** None of these change what a roll produces.
+
+## Run it locally
 
 Requires Node 18+.
 
 ```bash
-git clone https://github.com/MartinSimango/roll-ledger.git
-cd roll-ledger
+git clone https://github.com/MartinSimango/settlers-counter.git
+cd settlers-counter
 npm install
 npm run dev          # http://localhost:5173
 ```
 
-To use it on your phone at the table, run `npm run dev -- --host` and open the address it prints from a phone on the same Wi-Fi.
+To use your local copy on a phone, run `npm run dev -- --host` and open the address it prints from a phone on the same Wi-Fi.
 
 ```bash
 npm test             # unit tests (Vitest)
 npm run build        # type-check + production build into dist/
 ```
-
-`dist/` is a static site, so you can host it anywhere (GitHub Pages, Netlify, or just open it locally).
 
 ## How it's built
 
@@ -76,7 +74,7 @@ Vanilla TypeScript and Vite, with the board drawn as SVG. There's no UI framewor
 ```
 src/
   board/       hex layouts and geometry (corner sharing and adjacency for the distance rule)
-  engine/      pure game logic: production, bank shortage rule, actions, undo, keyboard entry
+  engine/      pure game logic: production, actions, undo, keyboard entry
   ui/          board renderer and panels
   main.ts      app state and event handling
 tests/         Vitest specs for the engine
@@ -84,18 +82,29 @@ tests/         Vitest specs for the engine
 
 The game logic in `src/engine/` doesn't touch the DOM. Every action takes a state and returns a new one, which makes undo and testing straightforward.
 
-## Possible next steps
+## Releases and commits
 
-- Roads on the board (for longest road)
-- Victory point tracking
-- Harbours and trade ratios
-- Seafarers / Cities & Knights expansions
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:` …). A [pre-commit](https://pre-commit.com/) hook checks commit messages and lints the workflows: run `pre-commit install --hook-type commit-msg` once after cloning.
+- **CI** runs the tests and build on every push and pull request.
+- When CI passes on `main`, [semantic-release](https://github.com/semantic-release/semantic-release) works out the next version from the commit messages, tags it (`v0.x.y`), publishes a GitHub release and updates [CHANGELOG.md](CHANGELOG.md).
+- The app is then rebuilt and deployed to **GitHub Pages**.
+
+## Similar projects
+
+| Project | What it does |
+|---|---|
+| [noahhi/catanapp](https://noahhi.github.io/catanapp) | Android app that records each player's expected and actual resource gain from their settlements. The closest in spirit; focused on stats. |
+| [uxjulia/catan-tracker](https://gh.r-mj.com/uxjulia/catan-tracker) | Web app that maps tiles to numbers and logs what each roll produced, with a roll chart. Tracks tiles, not each player's share. |
+| [owanturist/catanstat](https://awesome.ecosyste.ms/projects/github.com%2Fowanturist%2Fcatanstat) | Game statistics tracker (TypeScript). |
+| [psalaets/catally](https://github.com/psalaets/catally) | Tap the number token each time it's rolled, and it graphs the results. |
+| [Catanatron](https://pypi.org/project/catanatron) | Python game engine with a strong AI player. A full game, not a table companion. |
+| [JSettlers2](https://github.com/jdmonin/JSettlers2) | Long-running Java client and server for playing online against people or AI. |
 
 Contributions are welcome.
 
 ## Disclaimer
 
-Roll Ledger is an unofficial fan project. It is not affiliated with, endorsed by, or sponsored by CATAN GmbH or CATAN Studio. CATAN is a trademark of CATAN GmbH. This project contains no official artwork or rules text. You need your own copy of the game to play.
+Settlers Counter is an unofficial fan project. It is not affiliated with, endorsed by, or sponsored by CATAN GmbH or CATAN Studio. CATAN is a trademark of CATAN GmbH. This project contains no official artwork or rules text. You need your own copy of the game to play.
 
 ## License
 
