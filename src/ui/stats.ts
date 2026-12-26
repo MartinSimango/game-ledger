@@ -1,9 +1,13 @@
 import { playerOutlooks, rollCounts, rollProbability, ROLLS, yieldsByRoll } from '../engine/stats';
 import { RESOURCES, type GameState, type Hand } from '../types';
+import { renderScoreboard } from './scoreboard';
 import { escapeHtml, pips, resLabel } from './theme';
 
-export function renderStats(state: GameState): string {
-  return `<main class="stats-view">${renderRollFrequency(state)}${renderYields(state)}</main>`;
+export function renderStats(state: GameState, me: number | null = null): string {
+  return `<main class="stats-view">
+    <div class="stats-score">${renderScoreboard(state, { isGM: false, me })}</div>
+    ${renderRollFrequency(state)}${renderYields(state, me)}
+  </main>`;
 }
 
 /** A tidy axis maximum and step for small counts (1, 2, 5, 10, …). */
@@ -77,7 +81,7 @@ function breakdown(hand: Hand, digits = 0): string {
   return parts.length ? parts.join(', ') : 'nothing';
 }
 
-function renderYields(state: GameState): string {
+function renderYields(state: GameState, me: number | null): string {
   const yields = yieldsByRoll(state);
   const outlooks = playerOutlooks(state, yields);
   const hasBuildings = Object.keys(state.buildings).length > 0;
@@ -96,8 +100,8 @@ function renderYields(state: GameState): string {
       return `<td class="cell${o.bestRolls.includes(y.roll) ? ' best' : ''}" style="--a:${(v / max).toFixed(3)}" tabindex="0" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${v}</td>`;
     }).join('');
     const perRollTip = `${p.name} averages ${breakdown(o.expectedByResource, 2)} per roll`;
-    return `<tr>
-      <th scope="row"><span class="swatch" style="--c:${p.color}"></span>${escapeHtml(p.name)}</th>
+    return `<tr class="${i === me ? 'me' : ''}">
+      <th scope="row"><span class="swatch" style="--c:${p.color}"></span>${escapeHtml(p.name)}${i === me ? ' <em class="you">You</em>' : ''}</th>
       ${cells}
       <td class="best-roll">${o.bestRolls.length ? `<b>${o.bestRolls.join(' or ')}</b> <small>${o.bestCards} ${o.bestCards === 1 ? 'card' : 'cards'}</small>` : '<span class="muted">—</span>'}</td>
       <td class="per-roll" tabindex="0" data-tip="${escapeHtml(perRollTip)}" aria-label="${escapeHtml(perRollTip)}">${o.expectedPerRoll.toFixed(2)}</td>

@@ -1,20 +1,28 @@
 /**
- * Live-sync server for Settlers Counter.
+ * Sync server for Settlers Counter.
  *
- * Keeps one shared game in Postgres and pushes every change to all connected
- * browsers over Server-Sent Events. In production (`npm start`) it also serves
- * the built app from dist/, so devices only need one address.
+ * Holds any number of games in Postgres. Each game has a join password (players can
+ * watch) and a game-master password (only the GM can change the game). Every change
+ * is pushed to that game's viewers over Server-Sent Events. With STATIC_DIR set
+ * (`npm start`) it also serves the built app, so devices only need one address.
  *
- *   GET  /api/game    → { version, session }
- *   PUT  /api/game    ← { baseVersion, session, clientId }  → { version } | 409 { version, session }
- *   GET  /api/events  → SSE stream of { version, session, origin, clients }
+ *   GET  /api/health                 → { ok, lanUrls }
+ *   POST /api/games                  ← { password, gmPassword, session }   → { id, version }
+ *   GET  /api/games/:id              → { exists, claimed }
+ *   POST /api/games/:id/join         ← { password }                       → { version, session }
+ *   POST /api/games/:id/gm           ← { gmPassword }                     → { ok }
+ *   POST /api/games/:id/claim        ← { password, gmPassword }           → { ok }   (games without passwords only)
+ *   PUT  /api/games/:id              ← X-GM-Password, { baseVersion, session, clientId } → { version } | 409
+ *   GET  /api/games/:id/events?key=  → SSE: { type: 'game', version, session, origin } | { type: 'clients', clients }
  */
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import http from 'node:http';
+import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { AttemptLimiter, hashSecret, isValidGameId, newGameId, verifySecret } from './auth.ts';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -22,8 +30,6 @@ const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://settlers:settlers@1
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Set by `npm start` to serve the built app (e.g. "dist"). */
 const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(PROJECT_ROOT, process.env.STATIC_DIR) : undefined;
-/** Which game slot to use; tests use their own so they never touch the real game. */
-const GAME_ID = process.env.GAME_ID ?? 'default';
 const MAX_BODY = 5 * 1024 * 1024;
 
 const pool = new pg.Pool({ connectionString: DATABASE_URL });
@@ -35,69 +41,115 @@ await pool.query(`
     data       jsonb,
     updated_at timestamptz NOT NULL DEFAULT now()
   )`);
+await pool.query(`
+  ALTER TABLE games
+    ADD COLUMN IF NOT EXISTS password_hash text,
+    ADD COLUMN IF NOT EXISTS gm_hash text,
+    ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()`);
 
-interface Snapshot {
+interface GameRow {
   version: number;
-  session: unknown;
+  data: unknown;
+  password_hash: string | null;
+  gm_hash: string | null;
 }
 
-async function readGame(): Promise<Snapshot> {
-  const { rows } = await pool.query<{ version: number; data: unknown }>(
-    'SELECT version, data FROM games WHERE id = $1',
-    [GAME_ID],
+async function getGame(id: string): Promise<GameRow | null> {
+  const { rows } = await pool.query<GameRow>(
+    'SELECT version, data, password_hash, gm_hash FROM games WHERE id = $1',
+    [id],
   );
-  return rows[0] ? { version: rows[0].version, session: rows[0].data } : { version: 0, session: null };
+  return rows[0] ?? null;
 }
 
 /** Compare-and-set: only writes if nobody else has saved since `baseVersion`. */
-async function writeGame(baseVersion: number, session: unknown): Promise<number | null> {
+async function saveGame(id: string, baseVersion: number, session: unknown): Promise<number | null> {
   const { rows } = await pool.query<{ version: number }>(
-    `INSERT INTO games (id, version, data) VALUES ($1, 1, $2)
-     ON CONFLICT (id) DO UPDATE
-       SET data = EXCLUDED.data, version = games.version + 1, updated_at = now()
-       WHERE games.version = $3
-     RETURNING version`,
-    [GAME_ID, JSON.stringify(session), baseVersion],
+    `UPDATE games SET data = $2, version = version + 1, updated_at = now()
+     WHERE id = $1 AND version = $3 RETURNING version`,
+    [id, JSON.stringify(session), baseVersion],
   );
   return rows[0]?.version ?? null;
 }
 
-// ── Server-Sent Events ─────────────────────────────────────────────────────
+// ── Server-Sent Events, per game ───────────────────────────────────────────
 
-const listeners = new Set<http.ServerResponse>();
+const listeners = new Map<string, Set<http.ServerResponse>>();
 
 function send(res: http.ServerResponse, payload: object) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-function broadcast(payload: object) {
-  for (const res of listeners) send(res, payload);
+function broadcast(id: string, payload: object) {
+  for (const res of listeners.get(id) ?? []) send(res, payload);
 }
 
-function broadcastClients() {
-  broadcast({ type: 'clients', clients: listeners.size });
+function broadcastClients(id: string) {
+  broadcast(id, { type: 'clients', clients: listeners.get(id)?.size ?? 0 });
 }
 
 setInterval(() => {
-  for (const res of listeners) res.write(': ping\n\n');
+  for (const set of listeners.values()) for (const res of set) res.write(': ping\n\n');
 }, 25_000).unref();
 
-// ── HTTP ───────────────────────────────────────────────────────────────────
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+const limiter = new AttemptLimiter(10, 60_000);
 
 function json(res: http.ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: http.IncomingMessage): Promise<string> {
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function readJson<T>(req: http.IncomingMessage): Promise<T> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw new Error('too large');
+    if (size > MAX_BODY) throw new HttpError(413, 'too large');
     chunks.push(chunk as Buffer);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
+  } catch {
+    throw new HttpError(400, 'invalid JSON');
+  }
+}
+
+function clientKey(req: http.IncomingMessage, id: string) {
+  return `${req.socket.remoteAddress ?? '?'}:${id}`;
+}
+
+/** Check a password against a stored hash, with brute-force limiting per address and game. */
+async function checkSecret(req: http.IncomingMessage, id: string, secret: unknown, stored: string | null) {
+  const key = clientKey(req, id);
+  if (limiter.blocked(key)) throw new HttpError(429, 'Too many wrong passwords. Wait a minute and try again.');
+  const ok = await verifySecret(typeof secret === 'string' ? secret : null, stored);
+  if (ok) limiter.succeed(key);
+  else limiter.fail(key);
+  return ok;
+}
+
+/** Addresses other devices on the network can use to reach this server. */
+function lanUrls(): string[] {
+  const urls: string[] = [];
+  for (const [name, addrs] of Object.entries(networkInterfaces())) {
+    for (const a of addrs ?? []) {
+      if (a.family !== 'IPv4' || a.internal) continue;
+      // Wi-Fi/Ethernet (en*, eth*, wl*) before virtual bridges (Docker, VMs).
+      const rank = /^(en|eth|wl)/.test(name) ? 0 : 1;
+      urls.push(`${rank}|http://${a.address}:${PORT}`);
+    }
+  }
+  return urls.sort().map((u) => u.slice(2));
 }
 
 const MIME: Record<string, string> = {
@@ -124,52 +176,145 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, 
   } catch {
     return json(res, 404, { error: 'not found' });
   }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+  const isHtml = path.extname(file) === '.html';
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
+    // The page must always be fresh so a new version is picked up; hashed assets can be cached.
+    'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable',
+  });
   createReadStream(file).pipe(res);
 }
 
-const server = http.createServer(async (req, res) => {
+// ── Routes ─────────────────────────────────────────────────────────────────
+
+async function route(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
-  try {
-    if (url.pathname === '/api/game' && req.method === 'GET') {
-      return json(res, 200, await readGame());
-    }
+  const parts = url.pathname.split('/').filter(Boolean); // ['api', 'games', id, action?]
 
-    if (url.pathname === '/api/game' && req.method === 'PUT') {
-      const body = JSON.parse(await readBody(req)) as { baseVersion?: number; session?: unknown; clientId?: string };
-      if (typeof body.baseVersion !== 'number' || body.session === undefined) {
-        return json(res, 400, { error: 'expected { baseVersion, session }' });
-      }
-      const version = await writeGame(body.baseVersion, body.session);
-      if (version === null) return json(res, 409, await readGame());
-      json(res, 200, { version });
-      broadcast({ type: 'game', version, session: body.session, origin: body.clientId ?? null });
-      return;
-    }
+  if (url.pathname === '/api/health') return json(res, 200, { ok: true, lanUrls: lanUrls() });
 
-    if (url.pathname === '/api/events' && req.method === 'GET') {
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache, no-transform',
-        Connection: 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-      listeners.add(res);
-      send(res, { type: 'game', ...(await readGame()), origin: null });
-      broadcastClients();
-      req.on('close', () => {
-        listeners.delete(res);
-        broadcastClients();
-      });
-      return;
+  if (url.pathname === '/api/games' && req.method === 'POST') {
+    const body = await readJson<{ password?: string; gmPassword?: string; session?: unknown }>(req);
+    if (!body.password || !body.gmPassword) throw new HttpError(400, 'Both passwords are needed.');
+    if (body.password === body.gmPassword) throw new HttpError(400, 'Use a different game-master password.');
+    if (!body.session || typeof body.session !== 'object') throw new HttpError(400, 'Missing game.');
+    const [passwordHash, gmHash] = await Promise.all([hashSecret(body.password), hashSecret(body.gmPassword)]);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const id = newGameId();
+      const { rowCount } = await pool.query(
+        `INSERT INTO games (id, version, data, password_hash, gm_hash) VALUES ($1, 1, $2, $3, $4)
+         ON CONFLICT (id) DO NOTHING`,
+        [id, JSON.stringify(body.session), passwordHash, gmHash],
+      );
+      if (rowCount) return json(res, 201, { id, version: 1 });
     }
+    throw new HttpError(500, 'Could not pick a game code.');
+  }
 
+  if (parts[0] !== 'api' || parts[1] !== 'games' || !parts[2]) {
     if (url.pathname.startsWith('/api/')) return json(res, 404, { error: 'not found' });
     if (STATIC_DIR) return serveStatic(req, res, STATIC_DIR);
-    json(res, 404, { error: 'not found' });
+    return json(res, 404, { error: 'not found' });
+  }
+
+  const id = parts[2];
+  const action = parts[3] ?? '';
+  if (!isValidGameId(id)) throw new HttpError(404, 'Game not found.');
+  const game = await getGame(id);
+  if (!game) throw new HttpError(404, 'Game not found.');
+  const claimed = game.password_hash !== null && game.gm_hash !== null;
+
+  if (action === '' && req.method === 'GET') return json(res, 200, { exists: true, claimed });
+
+  if (action === 'claim' && req.method === 'POST') {
+    const body = await readJson<{ password?: string; gmPassword?: string }>(req);
+    if (claimed) throw new HttpError(409, 'This game already has a game master.');
+    if (!body.password || !body.gmPassword) throw new HttpError(400, 'Both passwords are needed.');
+    if (body.password === body.gmPassword) throw new HttpError(400, 'Use a different game-master password.');
+    const [passwordHash, gmHash] = await Promise.all([hashSecret(body.password), hashSecret(body.gmPassword)]);
+    const { rowCount } = await pool.query(
+      `UPDATE games SET password_hash = $2, gm_hash = $3
+       WHERE id = $1 AND password_hash IS NULL AND gm_hash IS NULL`,
+      [id, passwordHash, gmHash],
+    );
+    if (!rowCount) throw new HttpError(409, 'This game already has a game master.');
+    return json(res, 200, { ok: true });
+  }
+
+  if (!claimed) throw new HttpError(403, 'This game has no game master yet.');
+
+  if (action === 'join' && req.method === 'POST') {
+    const body = await readJson<{ password?: string }>(req);
+    if (!(await checkSecret(req, id, body.password, game.password_hash))) throw new HttpError(401, 'Wrong password.');
+    return json(res, 200, { version: game.version, session: game.data });
+  }
+
+  if (action === 'gm' && req.method === 'POST') {
+    const body = await readJson<{ gmPassword?: string }>(req);
+    if (!(await checkSecret(req, id, body.gmPassword, game.gm_hash))) throw new HttpError(403, 'Wrong game-master password.');
+    return json(res, 200, { ok: true });
+  }
+
+  if (action === '' && req.method === 'PUT') {
+    const gmPassword = req.headers['x-gm-password'];
+    if (!(await checkSecret(req, id, gmPassword, game.gm_hash))) {
+      throw new HttpError(403, 'Only the game master can change the game.');
+    }
+    const body = await readJson<{ baseVersion?: number; session?: unknown; clientId?: string }>(req);
+    if (typeof body.baseVersion !== 'number' || !body.session || typeof body.session !== 'object') {
+      throw new HttpError(400, 'Expected { baseVersion, session }.');
+    }
+    const version = await saveGame(id, body.baseVersion, body.session);
+    if (version === null) {
+      const latest = await getGame(id);
+      return json(res, 409, { version: latest?.version ?? 0, session: latest?.data ?? null });
+    }
+    json(res, 200, { version });
+    broadcast(id, { type: 'game', version, session: body.session, origin: body.clientId ?? null });
+    return;
+  }
+
+  if (action === 'events' && req.method === 'GET') {
+    if (!(await checkSecret(req, id, url.searchParams.get('key'), game.password_hash))) {
+      throw new HttpError(401, 'Wrong password.');
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    let set = listeners.get(id);
+    if (!set) listeners.set(id, (set = new Set()));
+    const viewers = set;
+    viewers.add(res);
+    const latest = await getGame(id);
+    send(res, { type: 'game', version: latest?.version ?? 0, session: latest?.data ?? null, origin: null });
+    broadcastClients(id);
+    req.on('close', () => {
+      viewers.delete(res);
+      if (viewers.size === 0) listeners.delete(id);
+      else broadcastClients(id);
+    });
+    return;
+  }
+
+  json(res, 404, { error: 'not found' });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    await route(req, res);
   } catch (err) {
+    if (err instanceof HttpError) {
+      if (!res.headersSent) json(res, err.status, { error: err.message });
+      return;
+    }
+    // A client hanging up mid-request isn't worth logging.
+    const e = err as NodeJS.ErrnoException;
+    if (e?.code === 'ECONNRESET' || e?.message === 'aborted') return;
     console.error(err);
-    if (!res.headersSent) json(res, 500, { error: 'server error' });
+    if (!res.headersSent) json(res, 500, { error: 'Server error.' });
   }
 });
 

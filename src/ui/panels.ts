@@ -4,6 +4,7 @@ import { buildBoard } from '../board/geometry';
 import { handTotal, type ProductionResult } from '../engine/production';
 import { RESOURCES, TERRAINS, type GameState, type Hand, type LayoutId } from '../types';
 import type { Mode } from './board';
+import { passwordFields } from './home';
 import { DEFAULT_NAMES, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
 
 export interface UIState {
@@ -16,6 +17,12 @@ export interface UIState {
   /** Bumped on each roll so the result animation replays. */
   rollSeq: number;
   notice: string | null;
+  /** A tapped number waiting for the game master to confirm it. */
+  pendingRoll: number | null;
+  /** Whether rolls need confirming before they pay out (per device). */
+  confirmRolls: boolean;
+  /** Invite panel open (game master). */
+  showInvite: boolean;
   /** Which screen this device shows (not synced). */
   view: 'table' | 'stats';
   /** Board rotation in 60° steps, so it matches this person's side of the table (not synced). */
@@ -34,7 +41,15 @@ const NUMBERS = [2, 3, 4, 5, 6, 8, 9, 10, 11, 12];
 
 // ── Setup ──────────────────────────────────────────────────────────────────
 
-export function renderSetup(layout: LayoutId, count: number, names: string[], colors: string[]): string {
+export interface SetupOptions {
+  /** Online: show join / game-master password fields, pre-filled with this join password. */
+  joinPassword?: string;
+  /** Restarting an existing online game keeps its code and passwords. */
+  restart?: boolean;
+  error?: string | null;
+}
+
+export function renderSetup(layout: LayoutId, count: number, names: string[], colors: string[], opts: SetupOptions = {}): string {
   const def = LAYOUTS[layout];
   const rows = Array.from({ length: count }, (_, i) => `
     <label class="player-row" style="--i:${i}">
@@ -66,7 +81,10 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
           <select name="count" data-change="setup">${countOpts}</select>
           <div class="player-rows">${rows}</div>
         </fieldset>
-        <button type="submit" class="btn primary big">Lay out the board →</button>
+        ${opts.joinPassword !== undefined ? `<fieldset><legend>Passwords</legend><div class="stack">${passwordFields(opts.joinPassword)}</div></fieldset>` : ''}
+        ${opts.error ? `<p class="form-error" role="alert">${escapeHtml(opts.error)}</p>` : ''}
+        <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : 'Lay out the board →'}</button>
+        ${opts.restart ? '<p class="hint-dark">Same game code and passwords, so everyone stays connected.</p><button type="button" class="btn ghost-dark" data-action="cancel-restart">Cancel</button>' : ''}
       </form>
       <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/settlers-counter" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
     </div>
@@ -101,18 +119,42 @@ export function renderBackupBanner(description: string): string {
   </div>`;
 }
 
-export function renderHeader(canUndo: boolean, syncStatus = '', view: 'table' | 'stats' = 'table'): string {
+export interface HeaderOptions {
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Can change the game (game master, or anyone when playing on one device). */
+  canEdit: boolean;
+  /** Online game: show identity chip and (for the GM) the invite button. */
+  online: boolean;
+  isGM: boolean;
+  meLabel: string | null;
+  meColor: string | null;
+  syncStatus: string;
+  view: 'table' | 'stats';
+}
+
+export function renderHeader(o: HeaderOptions): string {
+  const who = o.online
+    ? `<button class="me-chip" data-action="choose-who" title="Change who you are">
+        ${o.meColor ? `<span class="swatch" style="--c:${o.meColor}"></span>` : o.isGM ? '👑' : '👀'}
+        ${escapeHtml(o.meLabel ?? 'Watching')}${o.isGM && o.meColor ? ' <em>GM</em>' : ''}
+      </button>`
+    : '';
   return `
   <header class="topbar">
-    <h1>Settlers Counter</h1>
-    ${syncStatus}
+    <h1><a href="./" class="home-link" title="All games">Settlers Counter</a></h1>
+    ${o.syncStatus}
     <nav class="views" role="tablist" aria-label="Screen">
-      <button class="${view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${view === 'table'}">Table</button>
-      <button class="${view === 'stats' ? 'on' : ''}" data-action="view" data-view="stats" role="tab" aria-selected="${view === 'stats'}">Stats</button>
+      <button class="${o.view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${o.view === 'table'}">Table</button>
+      <button class="${o.view === 'stats' ? 'on' : ''}" data-action="view" data-view="stats" role="tab" aria-selected="${o.view === 'stats'}">Stats</button>
     </nav>
     <div class="topbar-actions">
-      <button class="btn ghost" data-action="undo" ${canUndo ? '' : 'disabled'} title="Undo last action">↶ Undo</button>
-      <button class="btn ghost" data-action="new-game">New game</button>
+      ${who}
+      ${o.canEdit ? `
+        <button class="btn ghost" data-action="undo" ${o.canUndo ? '' : 'disabled'} title="Undo (⌘Z)">↶ Undo</button>
+        <button class="btn ghost" data-action="redo" ${o.canRedo ? '' : 'disabled'} title="Redo (⇧⌘Z)">↷ Redo</button>
+        ${o.isGM && o.online ? '<button class="btn ghost" data-action="open-invite">Invite</button>' : ''}
+        <button class="btn ghost" data-action="new-game">New game</button>` : ''}
     </div>
   </header>`;
 }
@@ -234,16 +276,25 @@ export function terrainPreview(t: ReturnType<typeof parseTerrainKey>): string {
   return `<i style="--c:${TERRAIN_STYLE[t].fill}"></i>${TERRAIN_STYLE[t].icon} ${TERRAIN_STYLE[t].label}`;
 }
 
-export function renderDicePad(lastRoll: number | null): string {
+export function renderDicePad(lastRoll: number | null, pending: number | null, confirmRolls: boolean): string {
   const nums = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   return `
-  <section class="panel dice">
+  <section class="panel dice${pending !== null ? ' has-pending' : ''}">
     <h2>What did they roll?</h2>
     <div class="dice-pad">
-      ${nums.map((n) => `<button class="die ${n === 6 || n === 8 ? 'hot' : ''} ${n === 7 ? 'seven' : ''} ${n === lastRoll ? 'last' : ''}" data-action="roll" data-num="${n}">
+      ${nums.map((n) => `<button class="die ${n === 6 || n === 8 ? 'hot' : ''} ${n === 7 ? 'seven' : ''} ${n === lastRoll && pending === null ? 'last' : ''} ${n === pending ? 'pending' : ''}" data-action="roll" data-num="${n}" aria-pressed="${n === pending}">
         <span>${n}</span><i>${n === 7 ? 'robber' : '•'.repeat(pips(n))}</i>
       </button>`).join('')}
     </div>
+    ${pending !== null ? `
+      <div class="confirm-bar" role="group" aria-label="Confirm roll">
+        <button class="btn primary" data-action="confirm-roll">Confirm ${pending} <kbd>Enter</kbd></button>
+        <button class="btn ghost-dark" data-action="cancel-roll">Cancel <kbd>Esc</kbd></button>
+      </div>` : ''}
+    <label class="toggle">
+      <input type="checkbox" data-change="confirm-rolls" ${confirmRolls ? 'checked' : ''}/>
+      <span>Confirm each roll before paying out</span>
+    </label>
   </section>`;
 }
 
@@ -252,7 +303,7 @@ function handChips(hand: Hand, sign = '+'): string {
     .map((r) => `<span class="res-chip r-${r}">${sign}${hand[r]} ${resIcon(r)} <em>${resLabel(r)}</em></span>`).join('');
 }
 
-export function renderResult(state: GameState, ui: UIState): string {
+export function renderResult(state: GameState, ui: UIState, me: number | null = null, myBest: number[] = [], canEdit = true): string {
   const r = ui.result;
   if (!r) return '';
   if (r.roll === 7) {
@@ -260,24 +311,27 @@ export function renderResult(state: GameState, ui: UIState): string {
       <div class="result-roll">7</div>
       <div class="result-body">
         <h3>No production.</h3>
-        <p>Anyone holding more than 7 cards discards half. Tap a hex to move the robber.</p>
+        <p>Anyone holding more than 7 cards discards half. ${canEdit ? 'Tap a hex to move the robber.' : 'The robber moves.'}</p>
       </div>
     </section>`;
   }
+  const mine = me !== null ? handTotal(r.paid[me] ?? { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 }) : 0;
+  const bestHit = me !== null && mine > 0 && myBest.includes(r.roll);
   const rows = state.players.map((p, i) => {
     const got = handTotal(r.paid[i]);
-    return `<li class="payout ${got ? '' : 'none'}" style="--i:${i}">
+    return `<li class="payout ${got ? '' : 'none'}${i === me ? ' me' : ''}" style="--i:${i}">
       <span class="swatch" style="--c:${p.color}"></span>
-      <b>${escapeHtml(p.name)}</b>
+      <b>${escapeHtml(p.name)}${i === me ? ' <em class="you">You</em>' : ''}</b>
       <span class="chips">${got ? handChips(r.paid[i]) : '<span class="muted">nothing</span>'}</span>
     </li>`;
   }).join('');
   const blocked = state.players.flatMap((p, i) => handTotal(r.blocked[i]) ? [`${escapeHtml(p.name)} ${handChips(r.blocked[i], '−')}`] : []);
   const anything = r.paid.some((h) => handTotal(h) > 0);
   return `
-  <section class="panel result" data-seq="${ui.rollSeq}">
+  <section class="panel result${bestHit ? ' best-hit' : ''}" data-seq="${ui.rollSeq}">
     <div class="result-roll ${r.roll === 6 || r.roll === 8 ? 'hot' : ''}">${r.roll}</div>
     <div class="result-body">
+      ${bestHit ? `<p class="best-banner">⭐ Your best number! <b>+${mine} ${mine === 1 ? 'card' : 'cards'}</b></p>` : ''}
       ${anything ? '' : '<h3>Nobody collects.</h3>'}
       <ul class="payouts">${rows}</ul>
       ${blocked.length ? `<p class="blocked">🥷 Robber blocked: ${blocked.join(' · ')}</p>` : ''}

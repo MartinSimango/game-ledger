@@ -3,26 +3,37 @@ import { normalizeDegrees } from './board/geometry';
 import { LAYOUTS } from './board/layouts';
 import {
   applyRoll,
+  type AwardKind,
+  canRedo,
+  canUndo,
   clearHex,
   commit,
   moveRobber,
   newGame,
   placeBuilding,
+  redo,
   removeBuilding,
   type Session,
-  setHexNumber,
+  setAward,
   setAllowDistanceBreak,
+  setHexNumber,
   setHexTerrain,
   undo,
   violatesDistance,
 } from './engine/actions';
-import { emptyHand, type ProductionResult } from './engine/production';
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
+import { emptyHand, type ProductionResult } from './engine/production';
+import { playerOutlooks } from './engine/stats';
+import { forgetGmPassword, type GameCreds, getCreds, knownGames, saveCreds, suggestPassword } from './identity';
+import * as api from './net/api';
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
-import { pushSession, startSync, type SyncStatus } from './sync';
+import { connectGame, pushSession, setGmPassword, type SyncStatus } from './sync';
 import type { GameState, LayoutId, RollEntry, Terrain } from './types';
 import { type BoardView, type Mode, renderBoard } from './ui/board';
+import { renderClaim, renderHome, renderJoinPassword, renderLoading, renderWho } from './ui/home';
+import { copyText, fillQr, inviteLink, renderInvite } from './ui/invite';
 import {
+  renderBackupBanner,
   renderDicePad,
   renderHeader,
   renderLog,
@@ -30,18 +41,38 @@ import {
   renderResult,
   renderSetup,
   renderSyncStatus,
-  renderBackupBanner,
   renderToolbar,
   terrainPreview,
   type UIState,
 } from './ui/panels';
+import { renderScoreboard } from './ui/scoreboard';
 import { renderStats } from './ui/stats';
-import { DEFAULT_NAMES, PLAYER_COLORS } from './ui/theme';
+import { DEFAULT_NAMES, escapeHtml, PLAYER_COLORS } from './ui/theme';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 
-let session: Session | null = loadSession();
-const setup = { layout: 'base' as LayoutId, count: 4, names: [...DEFAULT_NAMES], colors: [...PLAYER_COLORS] };
+// ── App state ───────────────────────────────────────────────────────────────
+
+type Screen = 'loading' | 'home' | 'setup' | 'password' | 'claim' | 'who' | 'game';
+
+const app = {
+  /** A sync server is reachable (otherwise the game lives on this device only). */
+  online: false,
+  screen: 'loading' as Screen,
+  gameId: null as string | null,
+  creds: null as GameCreds | null,
+  isGM: false,
+  /** Which player this device belongs to (null = just watching). */
+  me: null as number | null,
+  /** Address other devices can reach this server on, for invite links. */
+  lanUrl: null as string | null,
+  error: null as string | null,
+  /** GM is setting up a new game in place of the current one (same code and passwords). */
+  restarting: false,
+};
+
+let session: Session | null = null;
+const setup = { layout: 'base' as LayoutId, count: 4, names: [...DEFAULT_NAMES], colors: [...PLAYER_COLORS], joinPassword: suggestPassword() };
 const ui: UIState = {
   mode: 'map',
   prevMode: 'build',
@@ -50,6 +81,9 @@ const ui: UIState = {
   result: null,
   rollSeq: 0,
   notice: null,
+  pendingRoll: null,
+  confirmRolls: localStorage.getItem('settlers-counter/confirm-rolls') !== 'off',
+  showInvite: false,
   backup: null,
   view: 'table',
   rotation: loadRotation(),
@@ -57,13 +91,19 @@ const ui: UIState = {
   focus: null,
   entryStatus: null,
 };
+const sync: { status: SyncStatus; clients: number } = { status: 'local', clients: 1 };
+
 /** Only auto-focus the keyboard entry on devices with a mouse — avoids popping up phone keyboards. */
 const finePointer = window.matchMedia('(pointer: fine)').matches;
 let freshRoll = false;
 /** Degrees the board just turned by, so it animates from its old angle once. */
 let spin: number | null = null;
-
 const ROTATE_STEP = 15;
+
+/** Can this device change the game? Everyone on a device-only game; online only the game master. */
+const canEdit = () => !app.online || app.isGM;
+
+// ── Rotation (per device) ───────────────────────────────────────────────────
 
 /** Rotation in degrees. Older versions stored 60° steps (0–5) under another key. */
 function loadRotation(): number {
@@ -84,7 +124,7 @@ function setRotation(degrees: number) {
   return true;
 }
 
-if (session) ui.mode = mapComplete(session.state) ? 'build' : 'map';
+// ── Map helpers ─────────────────────────────────────────────────────────────
 
 function selectHex(id: number | null) {
   ui.selectedHex = id;
@@ -115,21 +155,37 @@ function nextIncompleteHex(state: GameState, from: number): number | null {
   return null;
 }
 
+/** Start editing where it makes sense: entering the map until it's complete, then building. */
+function editModeFor(state: GameState): Mode {
+  return mapComplete(state) ? 'build' : 'map';
+}
+
+// ── Saving ──────────────────────────────────────────────────────────────────
+
 function update(next: GameState) {
-  if (!session || next === session.state) return;
+  if (!session || !canEdit() || next === session.state) return;
   session = commit(session, next);
   persist();
 }
 
-/** Save locally and share with other devices (when a sync server is present). */
+/** Device-only games save locally; online games are saved on the server (game master only). */
 function persist() {
-  saveSession(session);
-  pushSession(session);
+  if (app.online) pushSession(session);
+  else saveSession(session);
 }
 
-// ── Live sync ───────────────────────────────────────────────────────────────
+function describeShort(s: Session | null): string {
+  if (!s) return 'not set up yet';
+  return `${s.state.players.length} players · ${s.state.hexes.length} hexes`;
+}
 
-const sync: { status: SyncStatus; clients: number } = { status: 'local', clients: 1 };
+function describe(s: Session): string {
+  const st = s.state;
+  const b = Object.keys(st.buildings).length;
+  return `${st.players.length} players, ${st.hexes.length}-hex board, ${b} ${b === 1 ? 'building' : 'buildings'}, ${st.rollLog.length} ${st.rollLog.length === 1 ? 'roll' : 'rolls'}`;
+}
+
+// ── Live updates ────────────────────────────────────────────────────────────
 
 function rollResult(entry: RollEntry): ProductionResult {
   return { roll: entry.roll, paid: entry.paid, blocked: entry.blocked ?? entry.paid.map(() => emptyHand()) };
@@ -139,34 +195,15 @@ function hasProgress(s: Session): boolean {
   return Object.keys(s.state.buildings).length > 0 || s.state.rollLog.length > 0;
 }
 
-/** True when `remote` is a different game from `local`, not just a newer version of it. */
-function isDifferentGame(local: Session, remote: Session, startup: boolean): boolean {
-  const a = local.state.gameId;
-  const b = remote.state.gameId;
-  if (a || b) return a !== b;
-  // Games saved before ids existed: on first connect, compare the boards themselves.
-  return startup && JSON.stringify(local.state.hexes) !== JSON.stringify(remote.state.hexes);
-}
-
-function describe(s: Session): string {
-  const st = s.state;
-  const b = Object.keys(st.buildings).length;
-  return `${st.players.length} players, ${st.hexes.length}-hex board, ${b} ${b === 1 ? 'building' : 'buildings'}, ${st.rollLog.length} ${st.rollLog.length === 1 ? 'roll' : 'rolls'}`;
-}
-
-/** Another device changed the game: adopt it, keeping this device's own view (mode, selection). */
-function applyRemote(remote: Session | null, conflict: boolean, startup = false) {
+/** The game changed on another device: adopt it, keeping this device's own view. */
+function applyRemote(remote: Session | null, conflict: boolean) {
   const before = session?.state.rollLog[0];
-  const hadGame = session !== null;
-  // Never lose a game silently: if a *different* game replaces one with progress, keep a backup.
-  if (session && remote && hasProgress(session) && isDifferentGame(session, remote, startup)) {
+  // A game master never loses a different game silently (e.g. another GM device restarted it).
+  if (app.isGM && session && remote && hasProgress(session) && session.state.gameId !== remote.state.gameId) {
     saveBackup(session);
     ui.backup = describe(session);
-  } else if (!remote && session && hasProgress(session)) {
-    saveBackup(session);
   }
   session = remote;
-  saveSession(session);
   if (!session) {
     ui.result = null;
     render();
@@ -175,21 +212,18 @@ function applyRemote(remote: Session | null, conflict: boolean, startup = false)
   const state = session.state;
   const top = state.rollLog[0];
   if (top && (top.at ?? 0) > (before?.at ?? 0)) {
-    // A new roll was entered elsewhere — show everyone what they get.
+    // A new roll was entered — show everyone what they get.
     ui.result = rollResult(top);
     ui.rollSeq++;
     freshRoll = true;
   } else if (!top || (before && (top.at ?? 0) < (before.at ?? 0))) {
     ui.result = null; // that roll was undone
   }
-  // Joining a game whose map is already entered: start ready to play, not editing.
-  if (!hadGame && ui.mode === 'map' && mapComplete(state)) {
-    ui.mode = 'build';
-    ui.focus = null;
-  }
   if (ui.selectedHex !== null && ui.selectedHex >= state.hexes.length) ui.selectedHex = null;
   if (ui.selectedPlayer >= state.players.length) ui.selectedPlayer = 0;
-  if (conflict) ui.notice = 'Another device changed the game at the same moment, so you are seeing their version.';
+  if (app.me !== null && app.me >= state.players.length) app.me = null;
+  if (conflict) ui.notice = 'Another game-master device changed the game at the same moment, so you are seeing its version.';
+  if (app.screen === 'who' || app.restarting) return void render();
 
   // Keep anything half-typed in the map entry boxes.
   const active = document.activeElement as HTMLInputElement | null;
@@ -214,40 +248,195 @@ function entryValues() {
   return { terrain: terrain?.value ?? '', number: number?.value ?? '' };
 }
 
-startSync(session, {
-  onRemote: (remote, { conflict }) => applyRemote(remote, conflict),
-  onStatus: (status, clients) => {
+const syncHandlers = {
+  onRemote: (remote: Session | null, { conflict }: { conflict: boolean }) => applyRemote(remote, conflict),
+  onStatus: (status: SyncStatus, clients: number) => {
     sync.status = status;
     if (clients) sync.clients = clients;
     const el = root.querySelector('#sync-status');
     if (el) el.outerHTML = renderSyncStatus(sync.status, sync.clients);
   },
-}).then((initial) => {
-  if (initial !== session) applyRemote(initial, false, true);
-});
+  onNotGm: (message: string) => {
+    if (app.gameId) forgetGmPassword(app.gameId);
+    app.isGM = false;
+    setGmPassword(undefined);
+    ui.mode = 'view';
+    ui.notice = message;
+    render();
+  },
+};
+
+// ── Start-up and routing ────────────────────────────────────────────────────
+
+async function boot() {
+  render();
+  try {
+    const h = await api.health();
+    app.online = true;
+    app.lanUrl = h.lanUrls[0] ?? null;
+  } catch {
+    app.online = false;
+  }
+
+  if (!app.online) {
+    // No server (GitHub Pages, plain `vite`): one game on this device, you control it.
+    session = loadSession();
+    app.isGM = true;
+    app.screen = session ? 'game' : 'setup';
+    if (session) ui.mode = editModeFor(session.state);
+    return render();
+  }
+
+  const id = new URLSearchParams(location.search).get('game');
+  if (!id) {
+    app.screen = 'home';
+    return render();
+  }
+  app.gameId = id;
+  const key = new URLSearchParams(location.hash.slice(1)).get('key');
+  if (key) {
+    saveCreds(id, { password: key });
+    history.replaceState(null, '', `?game=${encodeURIComponent(id)}`); // keep the password out of the address bar
+  }
+
+  try {
+    const info = await api.gameInfo(id);
+    if (!info.claimed) {
+      app.screen = 'claim';
+      return render();
+    }
+  } catch (err) {
+    app.screen = 'home';
+    app.error = err instanceof api.ApiError && err.status === 404 ? `There's no game with the code "${id}".` : (err as Error).message;
+    return render();
+  }
+
+  app.creds = getCreds(id);
+  if (!app.creds?.password) {
+    app.screen = 'password';
+    return render();
+  }
+  await connect();
+}
+
+async function connect() {
+  const id = app.gameId!;
+  const creds = (app.creds = getCreds(id)!);
+  let initial: Session | null;
+  try {
+    initial = await connectGame({ gameId: id, password: creds.password }, syncHandlers);
+  } catch (err) {
+    if (err instanceof api.ApiError && err.status === 401) {
+      app.screen = 'password';
+      app.error = "That password didn't work.";
+    } else {
+      app.screen = 'home';
+      app.error = (err as Error).message;
+    }
+    return render();
+  }
+
+  app.isGM = false;
+  if (creds.gmPassword) {
+    try {
+      await api.checkGm(id, creds.gmPassword);
+      app.isGM = true;
+      setGmPassword(creds.gmPassword);
+    } catch {
+      forgetGmPassword(id);
+    }
+  }
+
+  session = initial;
+  app.me = creds.playerIndex ?? null;
+  if (session && app.me !== null && app.me >= session.state.players.length) app.me = null;
+  saveCreds(id, { title: describeShort(session) });
+  ui.mode = app.isGM && session ? editModeFor(session.state) : 'view';
+  if (ui.mode === 'map' && session) selectHex(nextIncompleteHex(session.state, -1));
+  const top = session?.state.rollLog[0];
+  if (top) ui.result = rollResult(top);
+
+  if (sessionStorage.getItem('settlers-counter/just-created') === id) {
+    sessionStorage.removeItem('settlers-counter/just-created');
+    ui.showInvite = true;
+  }
+  app.screen = !app.isGM && creds.playerIndex === undefined ? 'who' : 'game';
+  app.error = null;
+  render();
+}
 
 // ── Render ──────────────────────────────────────────────────────────────────
 
 function render() {
+  switch (app.screen) {
+    case 'loading':
+      root.innerHTML = renderLoading();
+      return;
+    case 'home':
+      root.innerHTML = renderHome(knownGames(), app.error);
+      return;
+    case 'password':
+      root.innerHTML = renderJoinPassword(app.gameId ?? '', app.error);
+      return;
+    case 'claim':
+      root.innerHTML = renderClaim(app.gameId ?? '', 'already on the board', setup.joinPassword, app.error);
+      return;
+    case 'setup':
+      root.innerHTML = renderSetup(setup.layout, setup.count, setup.names, setup.colors, app.online
+        ? { joinPassword: app.restarting ? undefined : setup.joinPassword, restart: app.restarting, error: app.error }
+        : { error: app.error });
+      return;
+    case 'who':
+      root.innerHTML = session
+        ? renderWho(session.state, { gameId: app.gameId ?? '', isGM: app.isGM, me: app.creds?.playerIndex === undefined ? undefined : app.me, error: app.error })
+        : renderLoading();
+      return;
+    case 'game':
+      return renderGame();
+  }
+}
+
+/** The payout card always shows the latest roll in the log, on every device (so undo/redo stay in step). */
+function syncResult() {
+  const top = session?.state.rollLog[0];
+  ui.result = top ? rollResult(top) : null;
+}
+
+function renderGame() {
+  syncResult();
+  const me = app.me;
+  const meName = session && me !== null ? session.state.players[me]?.name ?? null : null;
+  const header = `
+    ${renderHeader({
+      canUndo: !!session && canUndo(session),
+      canRedo: !!session && canRedo(session),
+      canEdit: canEdit(),
+      online: app.online,
+      isGM: app.isGM,
+      meLabel: meName ?? (app.isGM ? 'Game master' : null),
+      meColor: session && me !== null ? session.state.players[me]?.color ?? null : null,
+      syncStatus: renderSyncStatus(sync.status, sync.clients),
+      view: ui.view,
+    })}
+    ${ui.backup && app.isGM ? renderBackupBanner(ui.backup) : ''}`;
+
   if (!session) {
-    root.innerHTML = renderSetup(setup.layout, setup.count, setup.names, setup.colors);
+    root.innerHTML = `${header}<main class="setup"><div class="setup-card"><h1>Waiting…</h1><p class="lede">The game master hasn't set up the board yet.</p></div></main>`;
     return;
   }
   const state = session.state;
-  const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
-  const header = `
-    ${renderHeader(session.history.length > 0, renderSyncStatus(sync.status, sync.clients), ui.view)}
-    ${ui.backup ? renderBackupBanner(ui.backup) : ''}`;
   if (ui.view === 'stats') {
-    root.innerHTML = header + renderStats(state);
+    root.innerHTML = header + renderStats(state, me);
     return;
   }
+  const myBest = me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [];
+  const edit = canEdit();
   root.innerHTML = `
     ${header}
-    <main class="table ${freshRoll ? 'fresh' : ''} ${ui.mode === 'map' ? 'editing' : ''}">
+    <main class="table ${freshRoll ? 'fresh' : ''} ${edit && ui.mode === 'map' ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">
-          ${renderBoard(state, boardView(highlight))}
+          ${renderBoard(state, boardView(myBest))}
           <div class="board-tools">
             <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise" title="Turn ${ROTATE_STEP}° anticlockwise">↺</button>
             <label class="angle" title="Type an angle and press Enter">
@@ -256,17 +445,20 @@ function render() {
             <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise" title="Turn ${ROTATE_STEP}° clockwise">↻</button>
           </div>
         </div>
-        ${renderToolbar(state, ui)}
-        ${ui.mode === 'map' ? renderMapEditor(state, ui) : ''}
+        ${edit ? renderToolbar(state, ui) : viewerNote(myBest)}
+        ${edit && ui.mode === 'map' ? renderMapEditor(state, ui) : ''}
       </div>
       <div class="col-side">
-        ${renderDicePad(ui.result?.roll ?? null)}
-        ${renderResult(state, ui)}
+        ${edit ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : ''}
+        ${renderResult(state, ui, me, myBest, edit) || (edit ? '' : '<section class="panel waiting"><p class="muted">Waiting for the next roll…</p></section>')}
+        ${renderScoreboard(state, { isGM: edit, me })}
         ${renderLog(state)}
       </div>
-    </main>`;
+    </main>
+    ${ui.showInvite && app.isGM && app.gameId && app.creds ? renderInvite(currentInviteLink(), app.gameId, app.creds.password, !app.lanUrl && isLocalhost()) : ''}`;
   freshRoll = false;
   animateSpin();
+  if (ui.showInvite) void fillQr(currentInviteLink());
   if (ui.focus) {
     const input = root.querySelector<HTMLInputElement>(`#kb-${ui.focus}`);
     input?.focus();
@@ -275,8 +467,29 @@ function render() {
   }
 }
 
-function boardView(highlight: number | null): BoardView {
-  return { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight, rotation: ui.rotation };
+function viewerNote(myBest: number[]): string {
+  const best = myBest.length ? ` Your best ${myBest.length === 1 ? 'number is' : 'numbers are'} <b>${myBest.join(' and ')}</b>, ringed in gold.` : '';
+  return `<p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong> ` : ''}Only the game master can change the board.${best}</p>`;
+}
+
+function isLocalhost() {
+  return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
+}
+
+function currentInviteLink(): string {
+  const base = isLocalhost() && app.lanUrl ? `${app.lanUrl}/` : `${location.origin}${location.pathname}`;
+  return inviteLink(base, app.gameId ?? '', app.creds?.password ?? '');
+}
+
+function boardView(myBest: number[] = []): BoardView {
+  const highlight = ui.result && ui.result.roll !== 7 && !(canEdit() && ui.mode === 'map') ? ui.result.roll : null;
+  return {
+    mode: canEdit() ? ui.mode : 'view',
+    selectedHex: canEdit() && ui.mode === 'map' ? ui.selectedHex : null,
+    highlightRoll: highlight,
+    rotation: ui.rotation,
+    myBest,
+  };
 }
 
 function animateSpin() {
@@ -293,14 +506,31 @@ function animateSpin() {
 function redrawBoard() {
   const svg = root.querySelector('.board');
   if (!svg || !session) return render();
-  const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
-  svg.outerHTML = renderBoard(session.state, boardView(highlight));
+  const myBest = app.me !== null ? playerOutlooks(session.state)[app.me]?.bestRolls ?? [] : [];
+  svg.outerHTML = renderBoard(session.state, boardView(myBest));
   animateSpin();
   const input = root.querySelector<HTMLInputElement>('#rotation-input');
   if (input) input.value = String(ui.rotation);
 }
 
-// ── Setup form ──────────────────────────────────────────────────────────────
+// ── Rolling ─────────────────────────────────────────────────────────────────
+
+function doRoll(roll: number) {
+  if (!session || !canEdit()) return;
+  const { state: next, result } = applyRoll(session.state, roll);
+  update(next);
+  ui.result = result;
+  ui.pendingRoll = null;
+  ui.rollSeq++;
+  freshRoll = true;
+  if (roll === 7) {
+    if (ui.mode !== 'robber') ui.prevMode = ui.mode;
+    ui.mode = 'robber';
+    ui.notice = 'Rolled 7 — tap a hex to move the robber.';
+  }
+}
+
+// ── Forms ───────────────────────────────────────────────────────────────────
 
 function readSetupForm(form: HTMLFormElement) {
   const data = new FormData(form);
@@ -313,8 +543,134 @@ function readSetupForm(form: HTMLFormElement) {
     if (typeof name === 'string') setup.names[i] = name;
     if (typeof color === 'string') setup.colors[i] = color;
   }
+  const pw = data.get('password');
+  if (typeof pw === 'string') setup.joinPassword = pw;
   setup.count = Math.min(Math.max(count, def.minPlayers), def.maxPlayers);
 }
+
+function readPasswords(form: HTMLFormElement): { password: string; gmPassword: string } | string {
+  const data = new FormData(form);
+  const password = String(data.get('password') ?? '').trim();
+  const gmPassword = String(data.get('gmPassword') ?? '').trim();
+  if (!password || !gmPassword) return 'Fill in both passwords.';
+  if (password === gmPassword) return "The game-master password must be different from the join password, or players could take control.";
+  return { password, gmPassword };
+}
+
+/** Accepts a full invite link or a bare game code. */
+function parseJoinInput(text: string): { id: string; key: string | null } | null {
+  const t = text.trim();
+  if (!t) return null;
+  try {
+    const url = new URL(t, location.href);
+    const id = url.searchParams.get('game');
+    if (id) return { id, key: new URLSearchParams(url.hash.slice(1)).get('key') };
+  } catch {
+    // not a URL: treat as a code
+  }
+  return /^[a-z0-9-]{1,40}$/i.test(t) ? { id: t.toLowerCase(), key: null } : null;
+}
+
+async function onSubmit(form: HTMLFormElement) {
+  app.error = null;
+  switch (form.id) {
+    case 'setup-form': {
+      readSetupForm(form);
+      const players = Array.from({ length: setup.count }, (_, i) => ({
+        name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
+        color: setup.colors[i],
+      }));
+      const fresh: Session = { state: newGame(setup.layout, players), history: [], future: [] };
+
+      if (!app.online) {
+        session = fresh;
+        persist();
+      } else if (app.restarting && session) {
+        // New game in place: same code and passwords; the old game stays one undo away.
+        session = { state: fresh.state, history: [session.state], future: [] };
+        persist();
+        app.restarting = false;
+      } else {
+        const pw = readPasswords(form);
+        if (typeof pw === 'string') {
+          app.error = pw;
+          return render();
+        }
+        try {
+          const { id } = await api.createGame(pw.password, pw.gmPassword, fresh);
+          saveCreds(id, { password: pw.password, gmPassword: pw.gmPassword, title: describeShort(fresh) });
+          sessionStorage.setItem('settlers-counter/just-created', id);
+          location.href = `?game=${encodeURIComponent(id)}`;
+        } catch (err) {
+          app.error = (err as Error).message;
+          render();
+        }
+        return;
+      }
+      Object.assign(ui, { mode: 'map', result: null, selectedPlayer: 0, notice: null, pendingRoll: null });
+      selectHex(0);
+      app.screen = 'game';
+      return render();
+    }
+
+    case 'join-form': {
+      const data = new FormData(form);
+      const parsed = parseJoinInput(String(data.get('code') ?? ''));
+      if (!parsed) {
+        app.error = 'Paste the invite link, or type the game code.';
+        return render();
+      }
+      const pw = String(data.get('password') ?? '').trim() || parsed.key;
+      location.href = `?game=${encodeURIComponent(parsed.id)}${pw ? `#key=${encodeURIComponent(pw)}` : ''}`;
+      return;
+    }
+
+    case 'password-form': {
+      const pw = String(new FormData(form).get('password') ?? '').trim();
+      if (!pw || !app.gameId) return;
+      saveCreds(app.gameId, { password: pw });
+      return connect();
+    }
+
+    case 'claim-form': {
+      const pw = readPasswords(form);
+      if (typeof pw === 'string' || !app.gameId) {
+        app.error = typeof pw === 'string' ? pw : null;
+        return render();
+      }
+      try {
+        await api.claimGame(app.gameId, pw.password, pw.gmPassword);
+        saveCreds(app.gameId, { password: pw.password, gmPassword: pw.gmPassword });
+        sessionStorage.setItem('settlers-counter/just-created', app.gameId);
+        return connect();
+      } catch (err) {
+        app.error = (err as Error).message;
+        return render();
+      }
+    }
+
+    case 'gm-form': {
+      const gmPassword = String(new FormData(form).get('gmPassword') ?? '');
+      if (!app.gameId) return;
+      try {
+        await api.checkGm(app.gameId, gmPassword);
+        saveCreds(app.gameId, { gmPassword });
+        app.isGM = true;
+        setGmPassword(gmPassword);
+        if (session) ui.mode = editModeFor(session.state);
+        app.screen = 'game';
+      } catch (err) {
+        app.error = (err as Error).message;
+      }
+      return render();
+    }
+  }
+}
+
+root.addEventListener('submit', (e) => {
+  e.preventDefault();
+  void onSubmit(e.target as HTMLFormElement);
+});
 
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLElement;
@@ -332,22 +688,12 @@ root.addEventListener('change', (e) => {
     update(setAllowDistanceBreak(session.state, (el as HTMLInputElement).checked));
     ui.notice = null;
     render();
+  } else if (el.dataset.change === 'confirm-rolls') {
+    ui.confirmRolls = (el as HTMLInputElement).checked;
+    localStorage.setItem('settlers-counter/confirm-rolls', ui.confirmRolls ? 'on' : 'off');
+    ui.pendingRoll = null;
+    render();
   }
-});
-
-root.addEventListener('submit', (e) => {
-  e.preventDefault();
-  const form = e.target as HTMLFormElement;
-  readSetupForm(form);
-  const players = Array.from({ length: setup.count }, (_, i) => ({
-    name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
-    color: setup.colors[i],
-  }));
-  session = { state: newGame(setup.layout, players), history: [] };
-  persist();
-  Object.assign(ui, { mode: 'map', result: null, selectedPlayer: 0, notice: null });
-  selectHex(0);
-  render();
 });
 
 // ── Keyboard map entry: letter ⇥ number ⏎ ⇥ next hex ───────────────────────
@@ -410,7 +756,7 @@ root.addEventListener('keydown', (e) => {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return;
   }
-  if (!session || ui.selectedHex === null || (el.id !== 'kb-terrain' && el.id !== 'kb-number')) return;
+  if (!session || !canEdit() || ui.selectedHex === null || (el.id !== 'kb-terrain' && el.id !== 'kb-number')) return;
   const inputs = entryInputs();
   const hexId = ui.selectedHex;
   const fields = ui.entryFields;
@@ -462,12 +808,89 @@ root.addEventListener('keydown', (e) => {
   }
 });
 
+// Shortcuts outside text boxes: ⌘Z / ⇧⌘Z (Ctrl on Windows/Linux), Enter / Esc for a pending roll.
+document.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement;
+  if (target.closest('input, textarea, select') || !session || !canEdit() || app.screen !== 'game') return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    session = e.shiftKey ? redo(session) : undo(session);
+    persist();
+    ui.result = null;
+    render();
+  } else if (mod && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    session = redo(session);
+    persist();
+    render();
+  } else if (ui.pendingRoll !== null && e.key === 'Enter') {
+    e.preventDefault();
+    doRoll(ui.pendingRoll);
+    render();
+  } else if (ui.pendingRoll !== null && e.key === 'Escape') {
+    ui.pendingRoll = null;
+    render();
+  } else if (ui.showInvite && e.key === 'Escape') {
+    ui.showInvite = false;
+    render();
+  }
+});
+
 // ── Clicks ──────────────────────────────────────────────────────────────────
 
 root.addEventListener('click', (e) => {
-  const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-action]');
-  if (!el || !session) return;
+  const target = e.target as Element;
+  const el = target.closest<HTMLElement | SVGElement>('[data-action]');
+  if (!el) return;
+  // Clicks inside a dialog shouldn't reach the backdrop that closes it.
+  const stop = target.closest('[data-stop]');
+  if (stop && el.contains(stop)) return;
   const d = el.dataset;
+
+  // Screens that don't need a game loaded.
+  switch (d.action) {
+    case 'go-create':
+      app.error = null;
+      app.restarting = false;
+      setup.joinPassword = suggestPassword();
+      app.screen = 'setup';
+      return render();
+    case 'be-player':
+      app.me = d.player === 'none' ? null : Number(d.player);
+      if (app.gameId) saveCreds(app.gameId, { playerIndex: app.me });
+      app.screen = 'game';
+      app.error = null;
+      return render();
+    case 'choose-who':
+      app.error = null;
+      app.screen = 'who';
+      return render();
+    case 'cancel-restart':
+      app.restarting = false;
+      app.screen = 'game';
+      return render();
+    case 'open-invite':
+      ui.showInvite = true;
+      return render();
+    case 'close-invite':
+      ui.showInvite = false;
+      return render();
+    case 'copy-invite': {
+      const input = root.querySelector<HTMLInputElement>('#invite-link');
+      if (input) void copyText(input).then((ok) => { (el as HTMLElement).textContent = ok ? 'Copied ✓' : 'Select & copy'; });
+      return;
+    }
+    case 'view':
+      ui.view = d.view === 'stats' ? 'stats' : 'table';
+      window.scrollTo({ top: 0 });
+      return render();
+    case 'rotate':
+      setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
+      return redrawBoard();
+  }
+
+  if (!session || !canEdit()) return;
   const state = session.state;
   ui.notice = null;
 
@@ -478,16 +901,25 @@ root.addEventListener('click', (e) => {
       ui.result = null;
       break;
 
+    case 'redo':
+      session = redo(session);
+      persist();
+      break;
+
     case 'new-game':
-      if (!confirm(sync.status === 'local'
-        ? 'Start a new game? The current board will be cleared.'
-        : 'Start a new game? The board will be cleared on every connected device.')) return;
       setup.layout = state.layout;
       setup.count = state.players.length;
       state.players.forEach((p, i) => { setup.names[i] = p.name; setup.colors[i] = p.color; });
-      session = null;
-      persist();
+      if (app.online) {
+        app.restarting = true;
+      } else {
+        if (!confirm('Start a new game? The current board will be cleared.')) return;
+        session = null;
+        persist();
+      }
       ui.result = null;
+      app.error = null;
+      app.screen = 'setup';
       break;
 
     case 'mode':
@@ -515,8 +947,7 @@ root.addEventListener('click', (e) => {
         if (!state.buildings[d.key!] && !state.allowDistanceBreak && violatesDistance(state, d.key!)) {
           ui.notice = 'Too close to another building. Tick "Allow distance-rule breaks" to place it anyway.';
         } else update(placeBuilding(state, d.key!, ui.selectedPlayer));
-      }
-      else if (ui.mode === 'remove') update(removeBuilding(state, d.key!));
+      } else if (ui.mode === 'remove') update(removeBuilding(state, d.key!));
       break;
 
     case 'terrain': {
@@ -534,27 +965,24 @@ root.addEventListener('click', (e) => {
       if (ui.selectedHex === null) ui.notice = 'Map complete — switch to Build to place settlements.';
       break;
 
+    case 'award': {
+      const kind = d.kind as AwardKind;
+      const player = Number(d.player);
+      update(setAward(state, kind, (state.awards?.[kind] ?? null) === player ? null : player));
+      break;
+    }
+
     case 'restore-backup': {
       const backup = loadBackup();
       if (!backup) { ui.backup = null; break; }
       if (!confirm(`Replace the current game with this device's backup (${describe(backup)}) on every connected device?`)) return;
       // Undo stays available: the game being replaced becomes the previous step.
-      session = { state: backup.state, history: [...backup.history, session.state].slice(-50) };
+      session = { state: backup.state, history: [...backup.history, session.state].slice(-50), future: [] };
       persist();
       ui.backup = null;
       ui.result = null;
       break;
     }
-
-    case 'view':
-      ui.view = d.view === 'stats' ? 'stats' : 'table';
-      window.scrollTo({ top: 0 });
-      break;
-
-    case 'rotate':
-      setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
-      redrawBoard();
-      return;
 
     case 'dismiss-backup':
       ui.backup = null;
@@ -577,18 +1005,18 @@ root.addEventListener('click', (e) => {
 
     case 'roll': {
       const roll = Number(d.num);
-      const { state: next, result } = applyRoll(state, roll);
-      update(next);
-      ui.result = result;
-      ui.rollSeq++;
-      freshRoll = true;
-      if (roll === 7) {
-        if (ui.mode !== 'robber') ui.prevMode = ui.mode;
-        ui.mode = 'robber';
-        ui.notice = 'Rolled 7 — tap a hex to move the robber.';
-      }
+      if (ui.confirmRolls) ui.pendingRoll = ui.pendingRoll === roll ? null : roll;
+      else doRoll(roll);
       break;
     }
+
+    case 'confirm-roll':
+      if (ui.pendingRoll !== null) doRoll(ui.pendingRoll);
+      break;
+
+    case 'cancel-roll':
+      ui.pendingRoll = null;
+      break;
 
     default:
       return;
@@ -596,4 +1024,4 @@ root.addEventListener('click', (e) => {
   render();
 });
 
-render();
+void boot();

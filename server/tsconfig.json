@@ -8,6 +8,7 @@
     "strict": true,
     "noUnusedLocals": true,
     "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "noEmit": true
   },

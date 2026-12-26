@@ -3,7 +3,8 @@ import { violatesDistance } from '../engine/actions';
 import type { GameState } from '../types';
 import { escapeHtml, pips, TERRAIN_STYLE } from './theme';
 
-export type Mode = 'map' | 'build' | 'remove' | 'robber';
+/** 'view' = read-only (players). */
+export type Mode = 'map' | 'build' | 'remove' | 'robber' | 'view';
 
 export interface BoardView {
   mode: Mode;
@@ -12,6 +13,8 @@ export interface BoardView {
   highlightRoll: number | null;
   /** Turn the board clockwise by this many degrees (per device, display only). */
   rotation: number;
+  /** The viewer's best numbers: their tokens get a ring. */
+  myBest?: number[];
 }
 
 const SETTLEMENT = 'M-9,8 L9,8 L9,-3 L0,-11 L-9,-3 Z';
@@ -66,7 +69,8 @@ export function renderBoard(state: GameState, view: BoardView): string {
         const dx = (i - (n - 1) / 2) * 4.2;
         return `<circle cx="${hex.cx + dx}" cy="${hex.cy + 10.5}" r="1.5"/>`;
       }).join('');
-      parts.push(`<g class="token${hot ? ' hot' : ''}${hit ? ' rolled' : ''}" pointer-events="none">
+      const mine = view.myBest?.includes(tile.number) ? ' mine' : '';
+      parts.push(`<g class="token${hot ? ' hot' : ''}${hit ? ' rolled' : ''}${mine}" pointer-events="none">
         ${hit && !robbed ? `<circle class="roll-ring" cx="${hex.cx}" cy="${hex.cy}" r="${HEX_SIZE * 0.38}"/>` : ''}
         <circle class="token-disc" cx="${hex.cx}" cy="${hex.cy}" r="${HEX_SIZE * 0.38}"/>
         <text x="${hex.cx}" y="${hex.cy - 1.5}">${tile.number}</text>

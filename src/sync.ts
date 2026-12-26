@@ -1,74 +1,59 @@
 /**
- * Live sync with the local sync server (server/index.ts).
+ * Live sync for one online game.
  *
- * - On start, fetch the shared game. If the server has none yet, this device's
- *   saved game is uploaded so the current map is kept.
- * - Every local change is pushed with the version it was based on. If another
- *   device saved first, the server answers 409 and we adopt its game.
- * - Changes from other devices arrive over Server-Sent Events.
- *
- * Without a server (e.g. on GitHub Pages) everything stays local to the device.
+ * - `connectGame` joins with the password and opens the live update stream.
+ * - Only the game master saves (`pushSession`), with the version each save was based
+ *   on. If another GM device saved first, the server answers 409 and we adopt its game.
+ * - Players are read-only: they just receive updates.
  */
 import type { Session } from './engine/actions';
+import { ApiError, eventsUrl, joinGame, saveGame } from './net/api';
 
 export type SyncStatus = 'local' | 'connecting' | 'live';
 
 export interface SyncHandlers {
-  /** Another device changed the game (or a save of ours lost a race: `conflict`). */
+  /** The game changed on another device (or a save of ours lost a race: `conflict`). */
   onRemote(session: Session | null, info: { conflict: boolean }): void;
   onStatus(status: SyncStatus, clients: number): void;
+  /** A save was refused because the GM password no longer works. */
+  onNotGm(message: string): void;
+}
+
+interface Conn {
+  gameId: string;
+  password: string;
+  gmPassword?: string;
 }
 
 const clientId = crypto.randomUUID?.() ?? String(Math.random()).slice(2);
-let enabled = false;
+let conn: Conn | null = null;
 let version = 0;
 let handlers: SyncHandlers;
+let events: EventSource | null = null;
 
-// Pushes are serialised: at most one in flight, and only the newest pending
-// session is sent next, so quick bursts of taps collapse into one request.
 let inFlight = false;
-let pending: { session: Session | null } | null = null;
+let pending: Session | null = null;
 
-async function fetchJson(url: string, init?: RequestInit, timeoutMs = 2500): Promise<Response> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: ctrl.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Connect to the sync server if there is one. Resolves with the session this
- * device should show: the shared one, or `local` when offline / seeding.
- */
-export async function startSync(local: Session | null, h: SyncHandlers): Promise<Session | null> {
+/** Join the game and start receiving updates. Throws ApiError (401 wrong password, 404 no game…). */
+export async function connectGame(c: Conn, h: SyncHandlers): Promise<Session | null> {
   handlers = h;
-  let snapshot: { version: number; session: Session | null };
-  try {
-    const res = await fetchJson('api/game');
-    if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) throw new Error('no server');
-    snapshot = await res.json();
-  } catch {
-    handlers.onStatus('local', 1);
-    return local;
-  }
-
-  enabled = true;
+  const snapshot = await joinGame(c.gameId, c.password);
+  conn = c;
   version = snapshot.version;
   openEvents();
-
-  if (snapshot.session === null && local) {
-    pushSession(local); // first device in: its saved map becomes the shared game
-    return local;
-  }
   return snapshot.session;
 }
 
+export function setGmPassword(gmPassword: string | undefined) {
+  if (conn) conn.gmPassword = gmPassword;
+}
+
 function openEvents() {
+  if (!conn) return;
+  events?.close();
   handlers.onStatus('connecting', 0);
-  const es = new EventSource('api/events');
+  const es = new EventSource(eventsUrl(conn.gameId, conn.password));
+  events = es;
   es.onmessage = (e) => {
     const msg = JSON.parse(e.data) as
       | { type: 'game'; version: number; session: Session | null; origin: string | null }
@@ -86,40 +71,40 @@ function openEvents() {
   es.onerror = () => handlers.onStatus('connecting', 0); // EventSource reconnects by itself
 }
 
+/** Save the game (game master only). Bursts of changes collapse into one request. */
 export function pushSession(session: Session | null) {
-  if (!enabled) return;
-  pending = { session };
+  if (!conn?.gmPassword || !session) return;
+  pending = session;
   if (!inFlight) void flush();
 }
 
 async function flush() {
   inFlight = true;
-  while (pending) {
-    const { session } = pending;
+  while (pending && conn?.gmPassword) {
+    const session = pending;
     pending = null;
     try {
-      const res = await fetchJson(
-        'api/game',
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ baseVersion: version, session, clientId }),
-        },
-        8000,
-      );
-      const body = await res.json();
-      if (res.ok) {
-        version = body.version;
-      } else if (res.status === 409) {
-        // Someone else saved first: their game wins, our unsent change is dropped.
-        version = body.version;
+      const res = await saveGame(conn.gameId, conn.gmPassword, { baseVersion: version, session, clientId });
+      version = res.version;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        // Another GM device saved first: its game wins, our unsent change is dropped.
+        try {
+          const latest = await joinGame(conn.gameId, conn.password);
+          version = latest.version;
+          pending = null;
+          handlers.onRemote(latest.session, { conflict: true });
+        } catch {
+          // fall through to retry
+        }
+      } else if (err instanceof ApiError && err.status === 403) {
         pending = null;
-        handlers.onRemote(body.session, { conflict: true });
+        handlers.onNotGm(err.message);
+      } else {
+        handlers.onStatus('connecting', 0);
+        pending ??= session; // retry with the newest state once we're back
+        await new Promise((r) => setTimeout(r, 2000));
       }
-    } catch {
-      handlers.onStatus('connecting', 0);
-      pending ??= { session }; // retry with the newest state once we're back
-      await new Promise((r) => setTimeout(r, 2000));
     }
   }
   inFlight = false;
