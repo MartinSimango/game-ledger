@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildBoard, isCoastal } from '../src/board/geometry';
 import {
-  canEditMap, commit, gameStarted, mapLocked, placeBuilding, placeRoad, type Session, setHarbor, setHexTerrain, startGame, undo,
+  canEditMap, commit, endGame, gameEnded, gameStarted, mapLocked, placeBuilding, placeRoad, type Session, setHarbor, setHexTerrain,
+  startGame, undo,
 } from '../src/engine/actions';
+import { withLedger } from '../src/engine/ledger';
 import { shuffleMap } from '../src/engine/random';
 import type { GameState } from '../src/types';
 import { game, vertexOf } from './helpers';
@@ -60,5 +62,29 @@ describe('game phases', () => {
     const built = legacy(placeBuilding(full(), vertexOf('base', [0, 3, 4]), 0));
     expect(gameStarted(built)).toBe(true);
     expect(mapLocked(built)).toBe(true);
+  });
+});
+
+describe('ending the game', () => {
+  it('needs a started game, records the winner, and can only happen once', () => {
+    const notStarted = full();
+    expect(endGame(notStarted, 0)).toBe(notStarted);
+    const s = startGame(full());
+    const ended = endGame(s, 2);
+    expect(gameEnded(ended)).toBe(true);
+    expect(ended.ended?.winner).toBe(2);
+    expect(endGame(ended, 1)).toBe(ended);
+    expect(endGame(s, 9)).toBe(s); // no such player
+    expect(endGame(s, null).ended?.winner).toBeNull();
+  });
+
+  it('is written in the ledger with the winner, and undo reopens the game', () => {
+    let session: Session = { state: startGame(full()), history: [], future: [] };
+    session = commit(session, withLedger(session.state, endGame(session.state, 1)));
+    const last = session.state.ledger!.at(-1)!;
+    expect(last).toMatchObject({ kind: 'end', player: 1 });
+    expect(last.text).toMatch(/^won the game with \d+ points? on the board$/);
+    session = undo(session);
+    expect(gameEnded(session.state)).toBe(false);
   });
 });

@@ -32,6 +32,7 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 ![Entering the map in letters-only mode](docs/map-entry.png)
 
 ### Board view
+- **Tilt the board** (0–60°) so its angles match how the real board looks from your seat. A board seen across a table looks squashed front-to-back, so the straight-down drawing can seem too sharp-angled. Tokens and pieces stay round and readable. Per device, remembered, and double-click **Tilt** to reset.
 - **Sea frame:** the island sits in a sea inside one big hexagon with a wooden rim, like the printed frame, and harbors float in the water. It turns with the board.
 - **Rotate the board** to match your side of the table: ↺ / ↻ turn it 15° at a time, or type any angle in the degrees box and press `Enter` (`↑` / `↓` nudge it by 1°). The rotation is per device and never synced, so everyone can turn their own screen. Numbers and pieces stay upright.
 
@@ -78,6 +79,7 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 - **Players** see the live board (and can rotate their own view), every payout, the scoreboard and the Stats tab. Their own row is marked **You**, their best numbers are ringed in gold on the board, and when one of them comes up the payout card says **⭐ Your best number!**
 - **Two passwords per game:** a join password for players, and a game-master password that lets the GM take control from any device (a new phone, a cleared browser).
 - **Anyone can start their own game** from the home screen and run it as game master. One server can host many games at once, each with its own code.
+- **End game** (game master): after a confirmation that also records the winner (the points leader is suggested; pick someone else if victory-point cards decide it), play stops and everyone sees the final standings. The ledger records it, and Undo reopens the game.
 - **New game** (game master) starts a fresh game under the same code and passwords, so everyone stays connected. The previous game stays one undo away.
 - The game is stored in **PostgreSQL (in Docker)**, so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
 

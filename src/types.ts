@@ -71,11 +71,13 @@ export interface GameState {
   ledger?: LedgerEntry[];
   /** Undo-history copies only: how long the ledger was (the entries themselves aren't stored twice). */
   ledgerSize?: number;
+  /** Set when the game master ends the game; play stops. Undo reopens it. */
+  ended?: { at: number; winner: number | null };
 }
 
 export type LedgerKind =
   | 'created' | 'start' | 'map' | 'harbor' | 'settlement' | 'city' | 'road' | 'removed'
-  | 'robber' | 'roll' | 'award' | 'option' | 'rewind';
+  | 'robber' | 'roll' | 'award' | 'option' | 'rewind' | 'end';
 
 export interface LedgerEntry {
   /** Unique, so an entry can be matched to the saved board it belongs to. */

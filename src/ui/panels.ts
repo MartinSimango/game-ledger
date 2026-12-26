@@ -26,6 +26,8 @@ export interface UIState {
   pendingRoll: number | null;
   /** Typed roll in the keyboard entry modal (null = closed). */
   rollEntry: string | null;
+  /** End-game confirmation open, with the winner picked so far. */
+  endGame: { winner: number | null } | null;
   /** Random maps keep 6s and 8s apart (per device). */
   separateRed: boolean;
   /** Whether rolls need confirming before they pay out (per device). */
@@ -38,6 +40,8 @@ export interface UIState {
   ledgerFilter: LedgerFilter;
   /** Board rotation in 60° steps, so it matches this person's side of the table (not synced). */
   rotation: number;
+  /** Board tilt in degrees, so its angles match the view from this person's seat (not synced). */
+  tilt: number;
   /** Set when a different game from another device replaced this device's game (description of the backup). */
   backup: string | null;
   /** Keyboard map entry: type letters, numbers, or both. */
@@ -182,6 +186,8 @@ export interface HeaderOptions {
   meColor: string | null;
   syncStatus: string;
   view: 'table' | 'stats' | 'ledger';
+  /** Game master: the game is running, so it can be ended. */
+  canEnd?: boolean;
 }
 
 export function renderHeader(o: HeaderOptions): string {
@@ -206,6 +212,7 @@ export function renderHeader(o: HeaderOptions): string {
         <button class="btn ghost" data-action="undo" ${o.canUndo ? '' : 'disabled'} title="Undo (⌘Z)">↶ Undo</button>
         <button class="btn ghost" data-action="redo" ${o.canRedo ? '' : 'disabled'} title="Redo (⇧⌘Z)">↷ Redo</button>
         ${o.isGM && o.online ? '<button class="btn ghost" data-action="open-invite">Invite</button>' : ''}
+        ${o.canEnd ? '<button class="btn ghost" data-action="open-end-game">End game</button>' : ''}
         <button class="btn ghost" data-action="new-game">New game</button>` : ''}
     </div>
   </header>`;

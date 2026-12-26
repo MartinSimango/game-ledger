@@ -7,6 +7,7 @@ import { buildBoard } from '../board/geometry';
 import type { GameState, HarborKind, Hand, LedgerEntry, Terrain } from '../types';
 import { RESOURCES } from '../types';
 import { gameStarted } from './actions';
+import { pointsFor } from './points';
 
 export const MAX_LEDGER = 5000;
 
@@ -119,6 +120,14 @@ export function describeChange(prev: GameState, next: GameState): Draft[] {
     else if (a !== null) out.push({ kind: 'award', player: a, text: `no longer holds ${label}` });
   }
 
+  // End of the game
+  if (!prev.ended && next.ended) {
+    const w = next.ended.winner;
+    out.push(w !== null
+      ? { kind: 'end', player: w, text: `won the game with ${plural(pointsFor(next)[w]?.total ?? 0, 'point')} on the board` }
+      : { kind: 'end', text: 'Game ended' });
+  }
+
   // Options
   for (const f of ['roads', 'harbors'] as const) {
     if (!!prev.features?.[f] !== !!next.features?.[f]) out.push({ kind: 'option', text: `${cap(f)} ${next.features?.[f] ? 'shown' : 'hidden'}` });
@@ -130,6 +139,7 @@ export function describeChange(prev: GameState, next: GameState): Draft[] {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Add entries to a state (returns a new state; unchanged when there's nothing to add). */
 export function addEntries(state: GameState, drafts: Draft[], at = Date.now()): GameState {

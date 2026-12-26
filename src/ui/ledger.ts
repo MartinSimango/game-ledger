@@ -3,7 +3,7 @@ import { escapeHtml, resIcon, resLabel } from './theme';
 
 const ICON: Record<LedgerKind, string> = {
   created: '🆕', start: '🏁', map: '🗺️', harbor: '⚓', settlement: '🏠', city: '🏰', road: '🛣️',
-  removed: '✖️', robber: '🦹', roll: '🎲', award: '🏆', option: '⚙️', rewind: '⏪',
+  removed: '✖️', robber: '🦹', roll: '🎲', award: '🏆', option: '⚙️', rewind: '⏪', end: '👑',
 };
 
 /** Which entries to show: everything, only rolls, or what concerns one player. */

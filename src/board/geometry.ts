@@ -170,16 +170,27 @@ export function normalizeDegrees(degrees: number): number {
   return (((tenths % 3600) + 3600) % 3600) / 10;
 }
 
+/** Most tilt allowed: beyond this the board gets too flat to tap. */
+export const MAX_TILT = 60;
+
+/** Tilt in whole degrees, 0–MAX_TILT; NaN/undefined → 0. */
+export function normalizeTilt(degrees: number): number {
+  return Math.min(MAX_TILT, Math.max(0, Math.round(Number(degrees) || 0)));
+}
+
 /**
  * The same board turned clockwise by `degrees` around its centre, for drawing it from another
- * player's side of the table. Vertex keys are unchanged (buildings still match); only
- * positions move, so text and pieces drawn at those positions stay upright.
+ * player's side of the table, and optionally tilted away by `tilt` degrees: depth is squashed
+ * the way the board looks from a seat at the table, so its angles match what you see.
+ * Vertex keys are unchanged (buildings still match); only positions move, so text and pieces
+ * drawn at those positions stay round and upright.
  */
-export function rotateBoard(layout: LayoutId, degrees: number): BoardGeom {
+export function rotateBoard(layout: LayoutId, degrees: number, tilt = 0): BoardGeom {
   const base = buildBoard(layout);
   const deg = normalizeDegrees(degrees);
-  if (deg === 0) return base;
-  const cacheKey = `${layout}:${deg}`;
+  const lean = normalizeTilt(tilt);
+  if (deg === 0 && lean === 0) return base;
+  const cacheKey = `${layout}:${deg}:${lean}`;
   const cached = rotatedCache.get(cacheKey);
   if (cached) return cached;
 
@@ -188,9 +199,10 @@ export function rotateBoard(layout: LayoutId, degrees: number): BoardGeom {
   const sin = Math.sin(angle);
   const ox = base.viewBox.x + base.viewBox.w / 2;
   const oy = base.viewBox.y + base.viewBox.h / 2;
+  const squash = Math.cos((lean * Math.PI) / 180);
   const rot = (x: number, y: number): [number, number] => [
     ox + (x - ox) * cos - (y - oy) * sin,
-    oy + (x - ox) * sin + (y - oy) * cos,
+    oy + ((x - ox) * sin + (y - oy) * cos) * squash,
   ];
 
   const hexes = base.hexes.map((h) => {

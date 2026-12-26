@@ -1,5 +1,5 @@
 import './style.css';
-import { normalizeDegrees } from './board/geometry';
+import { MAX_TILT, normalizeDegrees, normalizeTilt } from './board/geometry';
 import { LAYOUTS } from './board/layouts';
 import {
   applyRoll,
@@ -11,6 +11,8 @@ import {
   commit,
   moveRobber,
   newGame,
+  endGame,
+  gameEnded,
   gameStarted,
   mapComplete,
   mapLocked,
@@ -59,6 +61,7 @@ import {
   type MapStart,
   type UIState,
 } from './ui/panels';
+import { renderEndGameConfirm, renderGameOver, suggestedWinner } from './ui/endGame';
 import { entryText, renderLedgerList, renderReplayBar } from './ui/ledger';
 import { parseRoll, renderRollEntry, renderRollPreview } from './ui/rollEntry';
 import { renderScoreboard } from './ui/scoreboard';
@@ -108,6 +111,7 @@ const ui: UIState = {
   notice: null,
   pendingRoll: null,
   rollEntry: null,
+  endGame: null,
   separateRed: localStorage.getItem('settlers-counter/separate-red') !== 'off',
   confirmRolls: localStorage.getItem('settlers-counter/confirm-rolls') !== 'off',
   showInvite: false,
@@ -115,6 +119,7 @@ const ui: UIState = {
   view: 'table',
   ledgerFilter: 'all',
   rotation: loadRotation(),
+  tilt: normalizeTilt(Number(localStorage.getItem('settlers-counter/tilt-deg'))),
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
@@ -138,6 +143,30 @@ function loadRotation(): number {
   const deg = localStorage.getItem('settlers-counter/rotation-deg');
   if (deg !== null) return normalizeDegrees(Number(deg));
   return normalizeDegrees((Number(localStorage.getItem('settlers-counter/rotation')) || 0) * 60);
+}
+
+function setTilt(degrees: number) {
+  ui.tilt = normalizeTilt(degrees);
+  localStorage.setItem('settlers-counter/tilt-deg', String(ui.tilt));
+}
+
+/** Rotation and tilt controls over the board (both per device). */
+function boardTools(): string {
+  return `
+          <div class="board-tools">
+            <div class="tools-row">
+              <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise" title="Turn ${ROTATE_STEP}° anticlockwise">↺</button>
+              <label class="angle" title="Type an angle and press Enter">
+                <input id="rotation-input" type="number" inputmode="decimal" step="1" value="${ui.rotation}" aria-label="Board rotation in degrees"/><span>°</span>
+              </label>
+              <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise" title="Turn ${ROTATE_STEP}° clockwise">↻</button>
+            </div>
+            <label class="tilt" title="Lean the board back to match how it looks from your seat. Double-click to reset.">
+              <span>Tilt</span>
+              <input id="tilt-input" type="range" min="0" max="${MAX_TILT}" step="5" value="${ui.tilt}" aria-label="Board tilt in degrees"/>
+              <output id="tilt-value">${ui.tilt}°</output>
+            </label>
+          </div>`;
 }
 
 function setRotation(degrees: number) {
@@ -464,6 +493,7 @@ function renderGame() {
       meColor: session && me !== null ? session.state.players[me]?.color ?? null : null,
       syncStatus: renderSyncStatus(sync.status, sync.clients),
       view: ui.view,
+      canEnd: !!session && gameStarted(session.state) && !gameEnded(session.state),
     })}
     ${ui.backup && app.isGM ? renderBackupBanner(ui.backup) : ''}`;
 
@@ -482,7 +512,8 @@ function renderGame() {
     return;
   }
   const myBest = me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [];
-  const edit = canEdit();
+  const ended = gameEnded(state);
+  const edit = canEdit() && !ended;
   const editingMap = edit && ui.mode === 'map';
   root.innerHTML = `
     ${header}
@@ -490,28 +521,23 @@ function renderGame() {
       <div class="col-board">
         <div class="board-wrap">
           ${renderBoard(state, boardView(myBest))}
-          <div class="board-tools">
-            <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise" title="Turn ${ROTATE_STEP}° anticlockwise">↺</button>
-            <label class="angle" title="Type an angle and press Enter">
-              <input id="rotation-input" type="number" inputmode="decimal" step="1" value="${ui.rotation}" aria-label="Board rotation in degrees"/><span>°</span>
-            </label>
-            <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise" title="Turn ${ROTATE_STEP}° clockwise">↻</button>
-          </div>
+          ${boardTools()}
         </div>
-        ${edit ? renderToolbar(state, ui) : viewerNote(myBest)}
+        ${ended ? '' : edit ? renderToolbar(state, ui) : viewerNote(myBest)}
       </div>
       <div class="col-side">
         ${editingMap
           // Editing the map: the board gets the room, the editor sits beside it.
           ? `${gameStarted(state) ? '' : renderStartCard(state)}${renderMapEditor(state, ui)}`
-          : `${edit ? (gameStarted(state) ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : renderStartCard(state)) : ''}
-        ${renderResult(state, ui, me, myBest, edit) || (edit ? '' : '<section class="panel waiting"><p class="muted">Waiting for the next roll…</p></section>')}
+          : `${ended ? renderGameOver(state, canEdit()) : ''}${edit ? (gameStarted(state) ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : renderStartCard(state)) : ''}
+        ${ended ? '' : renderResult(state, ui, me, myBest, edit) || (edit ? '' : '<section class="panel waiting"><p class="muted">Waiting for the next roll…</p></section>')}
         ${renderScoreboard(state, { isGM: edit, me })}
         ${renderLog(state)}`}
       </div>
     </main>
     ${ui.showInvite && app.isGM && app.gameId && app.creds ? renderInvite(currentInviteLink(), app.gameId, app.creds.password, !app.lanUrl && isLocalhost()) : ''}
-    ${ui.rollEntry !== null && edit ? renderRollEntry(ui.rollEntry, state) : ''}`;
+    ${ui.rollEntry !== null && edit ? renderRollEntry(ui.rollEntry, state) : ''}
+    ${ui.endGame && canEdit() && !ended ? renderEndGameConfirm(state, ui.endGame.winner) : ''}`;
   freshRoll = false;
   animateSpin();
   if (ui.showInvite) void fillQr(currentInviteLink());
@@ -548,10 +574,11 @@ function currentInviteLink(): string {
 function boardView(myBest: number[] = []): BoardView {
   const highlight = ui.result && ui.result.roll !== 7 && !(canEdit() && ui.mode === 'map') ? ui.result.roll : null;
   return {
-    mode: canEdit() ? ui.mode : 'view',
+    mode: canEdit() && !(session && gameEnded(session.state)) ? ui.mode : 'view',
     selectedHex: canEdit() && ui.mode === 'map' ? ui.selectedHex : null,
     highlightRoll: highlight,
     rotation: ui.rotation,
+    tilt: ui.tilt,
     myBest,
   };
 }
@@ -690,12 +717,24 @@ async function rewindToReplay() {
   render();
 }
 
-function renderLedgerView(live: GameState, me: number | null): string {
+/** What the Ledger tab's board shows: the replayed point, or the live game. */
+function ledgerShown(live: GameState) {
   const ledger = live.ledger ?? [];
   const shown = replay.index !== null ? replayState(replay.index) ?? live : live;
   const entry = replay.index !== null ? ledger[replay.index] : ledger[ledger.length - 1];
-  const myBest = me !== null ? playerOutlooks(shown)[me]?.bestRolls ?? [] : [];
+  return { ledger, shown, entry };
+}
+
+function renderLedgerBoard(): string {
+  if (!session) return '';
+  const { shown, entry } = ledgerShown(session.state);
+  const myBest = app.me !== null ? playerOutlooks(shown)[app.me]?.bestRolls ?? [] : [];
   const highlight = entry?.kind === 'roll' && entry.roll !== 7 ? entry.roll ?? null : null;
+  return renderBoard(shown, { mode: 'view', selectedHex: null, highlightRoll: highlight, rotation: ui.rotation, tilt: ui.tilt, myBest });
+}
+
+function renderLedgerView(live: GameState, me: number | null): string {
+  const { ledger, shown, entry } = ledgerShown(live);
   const replayBar = canReplay()
     ? renderReplayBar({
       index: replay.index,
@@ -711,12 +750,8 @@ function renderLedgerView(live: GameState, me: number | null): string {
     <main class="table ledger-view">
       <div class="col-board">
         <div class="board-wrap">
-          ${renderBoard(shown, { mode: 'view', selectedHex: null, highlightRoll: highlight, rotation: ui.rotation, myBest })}
-          <div class="board-tools">
-            <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise">↺</button>
-            <label class="angle"><input id="rotation-input" type="number" inputmode="decimal" step="1" value="${ui.rotation}" aria-label="Board rotation in degrees"/><span>°</span></label>
-            <button data-action="rotate" data-dir="1" aria-label="Turn the board ${ROTATE_STEP}° clockwise">↻</button>
-          </div>
+          ${renderLedgerBoard()}
+          ${boardTools()}
         </div>
         ${replayBar}
       </div>
@@ -947,6 +982,10 @@ root.addEventListener('change', (e) => {
     if (!on && ui.mode === feature) ui.mode = 'build';
     ui.notice = on ? null : `${feature === 'roads' ? 'Roads' : 'Harbors'} hidden. They're kept, and come back when you turn this on again.`;
     render();
+  } else if (el.dataset.change === 'end-winner' && ui.endGame) {
+    const v = (el as HTMLInputElement).value;
+    ui.endGame.winner = v === 'none' ? null : Number(v);
+    render();
   } else if (el.dataset.change === 'replay-seek') {
     if (replay.playing) toggleReplayPlay();
     void showReplayAt(Number((el as HTMLInputElement).value));
@@ -981,8 +1020,32 @@ function focusField(el: HTMLInputElement) {
   el.select();
 }
 
+root.addEventListener('dblclick', (e) => {
+  if (!(e.target as Element).closest('.tilt')) return;
+  setTilt(0);
+  const input = root.querySelector<HTMLInputElement>('#tilt-input');
+  if (input) input.value = '0';
+  const out = root.querySelector('#tilt-value');
+  if (out) out.textContent = '0°';
+  redrawBoard();
+});
+
 root.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
+  if (el.id === 'tilt-input') {
+    setTilt(Number(el.value));
+    const out = root.querySelector('#tilt-value');
+    if (out) out.textContent = `${ui.tilt}°`;
+    // Redraw just the board so the slider keeps the pointer while dragging.
+    const svg = root.querySelector('.board');
+    if (svg && session && ui.view !== 'ledger') {
+      const myBest = app.me !== null ? playerOutlooks(session.state)[app.me]?.bestRolls ?? [] : [];
+      svg.outerHTML = renderBoard(session.state, boardView(myBest));
+    } else if (svg && session) {
+      svg.outerHTML = renderLedgerBoard();
+    }
+    return;
+  }
   if (el.id === 'roll-entry' && session) {
     el.value = el.value.replace(/\D/g, '').slice(0, 2);
     ui.rollEntry = el.value;
@@ -1119,10 +1182,13 @@ document.addEventListener('keydown', (e) => {
   } else if (ui.pendingRoll !== null && e.key === 'Escape') {
     ui.pendingRoll = null;
     render();
+  } else if (ui.endGame && e.key === 'Escape') {
+    ui.endGame = null;
+    render();
   } else if (ui.showInvite && e.key === 'Escape') {
     ui.showInvite = false;
     render();
-  } else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && ui.rollEntry === null && !ui.showInvite && gameStarted(session.state)) {
+  } else if (/^[0-9]$/.test(e.key) && !mod && !e.altKey && ui.rollEntry === null && !ui.showInvite && !ui.endGame && gameStarted(session.state) && !gameEnded(session.state)) {
     // Start typing a roll: the entry box opens with this digit in it.
     e.preventDefault();
     ui.rollEntry = e.key;
@@ -1211,8 +1277,26 @@ root.addEventListener('click', (e) => {
   if (!session || !canEdit()) return;
   const state = session.state;
   ui.notice = null;
+  // Once the game has ended only undo/redo (to reopen it) and starting afresh still work.
+  if (gameEnded(state) && !['undo', 'redo', 'new-game', 'open-invite'].includes(d.action ?? '')) return;
 
   switch (d.action) {
+    case 'open-end-game':
+      if (!gameStarted(state)) break;
+      ui.endGame = { winner: suggestedWinner(state) };
+      ui.pendingRoll = null;
+      break;
+    case 'close-end-game':
+      ui.endGame = null;
+      break;
+    case 'confirm-end-game':
+      if (!ui.endGame) break;
+      update(endGame(state, ui.endGame.winner));
+      ui.endGame = null;
+      ui.rollEntry = null;
+      ui.result = null;
+      break;
+
     case 'undo':
       session = undo(session);
       persist();

@@ -64,6 +64,15 @@ export function startGame(state: GameState): GameState {
   return { ...clone(state), started: true, mapLocked: false };
 }
 
+export const gameEnded = (state: GameState) => !!state.ended;
+
+/** Finish the game, naming the winner (or nobody). Needs a started game that hasn't ended. */
+export function endGame(state: GameState, winner: number | null): GameState {
+  if (!gameStarted(state) || gameEnded(state)) return state;
+  if (winner !== null && !state.players[winner]) return state;
+  return { ...clone(state), ended: { at: Date.now(), winner } };
+}
+
 /** A build after the start locks the map. */
 function lockOnBuild(next: GameState): GameState {
   if (gameStarted(next) && !next.mapLocked) next.mapLocked = true;

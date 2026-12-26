@@ -43,6 +43,8 @@ export interface BoardView {
   highlightRoll: number | null;
   /** Turn the board clockwise by this many degrees (per device, display only). */
   rotation: number;
+  /** Lean the board away by this many degrees, as seen from a seat at the table (per device). */
+  tilt?: number;
   /** The viewer's best numbers: their tokens get a ring. */
   myBest?: number[];
 }
@@ -51,7 +53,7 @@ const SETTLEMENT = 'M-9,8 L9,8 L9,-3 L0,-11 L-9,-3 Z';
 const CITY = 'M-14,9 L14,9 L14,-4 L3,-4 L3,-8 L-5.5,-15 L-14,-8 Z';
 
 export function renderBoard(state: GameState, view: BoardView): string {
-  const geom = rotateBoard(state.layout, view.rotation);
+  const geom = rotateBoard(state.layout, view.rotation, view.tilt ?? 0);
   const showRoads = featureOn(state, 'roads');
   const showHarbors = featureOn(state, 'harbors');
   const { x, y, w, h } = geom.viewBox;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBoard, edgeKey, isCoastal, normalizeDegrees, rotateBoard, SEA_MARGIN } from '../src/board/geometry';
+import { buildBoard, edgeKey, isCoastal, MAX_TILT, normalizeDegrees, normalizeTilt, rotateBoard, SEA_MARGIN } from '../src/board/geometry';
 
 describe('board geometry', () => {
   it('standard board has 19 hexes and 54 vertices', () => {
@@ -101,5 +101,47 @@ describe('sea frame', () => {
     expect(ys.filter((y) => Math.abs(y - top) < 1e-6)).toHaveLength(2);
     const side = (f: [number, number][]) => f.map(([x, y], i) => Math.hypot(f[(i + 1) % 6][0] - x, f[(i + 1) % 6][1] - y).toFixed(3));
     expect(side(rotateBoard('base', 33).frame)).toEqual(side(g.frame));
+  });
+});
+
+describe('tilt', () => {
+  const spread = (g: ReturnType<typeof buildBoard>, axis: 0 | 1) => {
+    const v = g.vertices.map((p) => (axis ? p.y : p.x));
+    return Math.max(...v) - Math.min(...v);
+  };
+
+  it('no tilt is the plain board', () => {
+    expect(rotateBoard('base', 0, 0)).toBe(buildBoard('base'));
+    expect(normalizeTilt(NaN)).toBe(0);
+    expect(normalizeTilt(99)).toBe(MAX_TILT);
+  });
+
+  it('60° halves the depth and keeps the width; keys unchanged', () => {
+    const flat = buildBoard('base');
+    const tilted = rotateBoard('base', 0, 60);
+    expect(spread(tilted, 1)).toBeCloseTo(spread(flat, 1) / 2, 6);
+    expect(spread(tilted, 0)).toBeCloseTo(spread(flat, 0), 6);
+    expect(tilted.vertices.map((v) => v.key)).toEqual(flat.vertices.map((v) => v.key));
+    expect(tilted.edges).toBe(flat.edges);
+  });
+
+  it('a tile gets wider than tall by 1 / cos(tilt)', () => {
+    const c = rotateBoard('base', 0, 40).hexes[9].corners;
+    const w = Math.max(...c.map((p) => p[0])) - Math.min(...c.map((p) => p[0]));
+    const h = Math.max(...c.map((p) => p[1])) - Math.min(...c.map((p) => p[1]));
+    expect(w / h).toBeCloseTo((Math.sqrt(3) / 2) / Math.cos((40 * Math.PI) / 180), 6);
+  });
+
+  it('the frame stays inside the viewBox at any rotation and tilt', () => {
+    for (const [deg, t] of [[0, 30], [45, 50], [90, 60], [200, 15]]) {
+      const g = rotateBoard('ext56', deg, t);
+      const { x, y, w, h } = g.viewBox;
+      for (const [px, py] of g.frame) {
+        expect(px).toBeGreaterThanOrEqual(x);
+        expect(px).toBeLessThanOrEqual(x + w);
+        expect(py).toBeGreaterThanOrEqual(y);
+        expect(py).toBeLessThanOrEqual(y + h);
+      }
+    }
   });
 });
