@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  adjustHand,
   applyRoll,
   commit,
   moveRobber,
@@ -9,7 +8,6 @@ import {
   setAllowDistanceBreak,
   setHexNumber,
   setHexTerrain,
-  spend,
   undo,
   violatesDistance,
 } from '../src/engine/actions';
@@ -68,15 +66,27 @@ describe('production', () => {
     expect(setupBoard().robberHex).toBe(9);
   });
 
-  it('applyRoll moves cards from bank to hands', () => {
+  it('applyRoll logs each player\'s payout without tracking hands', () => {
     let s = setupBoard();
     s = placeBuilding(s, vertexOf('base', [0, 3, 4]), 0);
     s = placeBuilding(s, vertexOf('base', [0]), 1); // top corner of hex 0
-    const { state } = applyRoll(s, 8);
-    expect(state.players[0].hand).toMatchObject({ wood: 1, wheat: 1 });
-    expect(state.players[1].hand.wood).toBe(1);
-    expect(state.bank.wood).toBe(17);
-    expect(state.bank.wheat).toBe(18);
+    const { state, result } = applyRoll(s, 8);
+    expect(result.paid[0]).toMatchObject({ wood: 1, wheat: 1 });
+    expect(result.paid[1].wood).toBe(1);
+    expect(state.rollLog[0]).toEqual({ roll: 8, paid: result.paid });
+    expect(state.players[0]).toEqual(s.players[0]); // players only hold a name and colour
+  });
+
+  it('the bank is unlimited: big payouts are never capped', () => {
+    let s = setupBoard();
+    s = setHexNumber(setHexTerrain(s, 12, 'wood'), 12, 8);
+    s = setAllowDistanceBreak(s, true);
+    const g = buildBoard('base');
+    // Cities on every corner of both wood-8 hexes (0 and 12): 12 cities × 2 = 24 wood.
+    for (const hexId of [0, 12]) {
+      for (const key of g.hexes[hexId].vertexKeys) s = placeBuilding(placeBuilding(s, key, 0), key, 0);
+    }
+    expect(computeProduction(s, 8).paid[0].wood).toBe(24);
   });
 
   it('remove downgrades city to settlement, then removes', () => {
@@ -90,30 +100,15 @@ describe('production', () => {
   });
 });
 
-describe('hands, spending, undo', () => {
-  it('spend returns cost to bank and refuses when unaffordable', () => {
-    let s = game();
-    expect(spend(s, 0, 'road')).toBeNull();
-    s = adjustHand(adjustHand(s, 0, 'wood', 1), 0, 'brick', 1);
-    expect(s.bank.wood).toBe(18);
-    s = spend(s, 0, 'road')!;
-    expect(s.players[0].hand).toMatchObject({ wood: 0, brick: 0 });
-    expect(s.bank).toMatchObject({ wood: 19, brick: 19 });
-  });
-
-  it('adjustHand cannot go below zero', () => {
-    const s = game();
-    expect(adjustHand(s, 0, 'ore', -1)).toBe(s);
-  });
-
+describe('undo', () => {
   it('undo restores the previous state', () => {
     const s0 = setupBoard();
     let session = { state: s0, history: [] as GameState[] };
     session = commit(session, placeBuilding(s0, vertexOf('base', [0, 3, 4]), 0));
     session = commit(session, applyRoll(session.state, 8).state);
-    expect(session.state.players[0].hand.wood).toBe(1);
+    expect(session.state.rollLog).toHaveLength(1);
     session = undo(session);
-    expect(session.state.players[0].hand.wood).toBe(0);
+    expect(session.state.rollLog).toHaveLength(0);
     session = undo(session);
     expect(session.state).toBe(s0);
     expect(undo(session)).toBe(session);

@@ -1,37 +1,40 @@
 import { buildBoard } from '../board/geometry';
-import type { GameState, Hand } from '../types';
-import { applyShortageRule, emptyHand, type Shortage } from './bank';
+import { RESOURCES, type GameState, type Hand } from '../types';
+
+export function emptyHand(): Hand {
+  return { wood: 0, brick: 0, sheep: 0, wheat: 0, ore: 0 };
+}
+
+export function handTotal(hand: Hand): number {
+  return RESOURCES.reduce((sum, r) => sum + hand[r], 0);
+}
 
 export interface ProductionResult {
   roll: number;
-  /** What each player would get before the bank shortage rule. */
-  owed: Hand[];
-  /** What each player actually receives. */
+  /** What each player collects. The bank is treated as unlimited. */
   paid: Hand[];
   /** What the robber's hex would have produced, per player. */
   blocked: Hand[];
-  shortages: Shortage[];
 }
 
 export function computeProduction(state: GameState, roll: number): ProductionResult {
   const geom = buildBoard(state.layout);
-  const owed = state.players.map(() => emptyHand());
+  const paid = state.players.map(() => emptyHand());
   const blocked = state.players.map(() => emptyHand());
 
   if (roll !== 7) {
     for (const [key, building] of Object.entries(state.buildings)) {
       const vertex = geom.vertexByKey.get(key);
-      if (!vertex || !owed[building.player]) continue;
+      if (!vertex || !paid[building.player]) continue;
       const amount = building.type === 'city' ? 2 : 1;
       for (const hexId of vertex.hexIds) {
         const hex = state.hexes[hexId];
         if (hex.number !== roll || hex.terrain === null || hex.terrain === 'desert') continue;
-        const target = hexId === state.robberHex ? blocked : owed;
+        const target = hexId === state.robberHex ? blocked : paid;
         target[building.player][hex.terrain] += amount;
       }
     }
   }
 
-  const { paid, shortages } = applyShortageRule(owed, state.bank);
-  return { roll, owed, paid, blocked, shortages };
+  return { roll, paid, blocked };
 }

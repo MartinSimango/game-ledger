@@ -1,9 +1,7 @@
 import { LAYOUTS } from '../board/layouts';
-import { canAfford, COSTS, type CostKey } from '../engine/actions';
-import { handTotal } from '../engine/bank';
 import { type EntryFields, hexEntryText, parseTerrainKey, TERRAIN_HOTKEY } from '../engine/entry';
 import { buildBoard } from '../board/geometry';
-import type { ProductionResult } from '../engine/production';
+import { handTotal, type ProductionResult } from '../engine/production';
 import { RESOURCES, TERRAINS, type GameState, type Hand, type LayoutId } from '../types';
 import type { Mode } from './board';
 import { DEFAULT_NAMES, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
@@ -229,7 +227,7 @@ export function renderResult(state: GameState, ui: UIState): string {
       <div class="result-roll">7</div>
       <div class="result-body">
         <h3>No production.</h3>
-        <p>Players holding more than 7 cards discard half. Tap a hex to move the robber, then use the − / + buttons below to discard and steal.</p>
+        <p>Anyone holding more than 7 cards discards half. Tap a hex to move the robber.</p>
       </div>
     </section>`;
   }
@@ -241,11 +239,6 @@ export function renderResult(state: GameState, ui: UIState): string {
       <span class="chips">${got ? handChips(r.paid[i]) : '<span class="muted">nothing</span>'}</span>
     </li>`;
   }).join('');
-  const shortages = r.shortages.map((s) => {
-    const who = s.recipients.map((i) => escapeHtml(state.players[i].name)).join(', ');
-    return `<p class="warn">Bank short on ${resIcon(s.resource)} ${resLabel(s.resource)}: owed ${s.owed}, bank had ${s.available} → ${
-      s.outcome === 'nobody' ? `nobody gets it (${who})` : `${who} takes the last ${s.available}`}.</p>`;
-  }).join('');
   const blocked = state.players.flatMap((p, i) => handTotal(r.blocked[i]) ? [`${escapeHtml(p.name)} ${handChips(r.blocked[i], '−')}`] : []);
   const anything = r.paid.some((h) => handTotal(h) > 0);
   return `
@@ -254,46 +247,7 @@ export function renderResult(state: GameState, ui: UIState): string {
     <div class="result-body">
       ${anything ? '' : '<h3>Nobody collects.</h3>'}
       <ul class="payouts">${rows}</ul>
-      ${shortages}
       ${blocked.length ? `<p class="blocked">🥷 Robber blocked: ${blocked.join(' · ')}</p>` : ''}
-    </div>
-  </section>`;
-}
-
-export function renderPlayers(state: GameState): string {
-  const costKeys = Object.keys(COSTS) as CostKey[];
-  return `
-  <section class="panel players">
-    <h2>Hands</h2>
-    <div class="player-cards">
-      ${state.players.map((p, i) => `
-        <article class="pcard" style="--c:${p.color}">
-          <header><span class="swatch" style="--c:${p.color}"></span><b>${escapeHtml(p.name)}</b><span class="total" title="Cards in hand">${handTotal(p.hand)}</span></header>
-          <div class="hand">
-            ${RESOURCES.map((r) => `
-              <div class="hand-cell r-${r}">
-                <button class="adj" data-action="adj" data-player="${i}" data-res="${r}" data-delta="-1" ${p.hand[r] ? '' : 'disabled'} aria-label="${escapeHtml(p.name)} −1 ${r}">−</button>
-                <span class="count"><i>${resIcon(r)}</i>${p.hand[r]}</span>
-                <button class="adj" data-action="adj" data-player="${i}" data-res="${r}" data-delta="1" ${state.bank[r] ? '' : 'disabled'} aria-label="${escapeHtml(p.name)} +1 ${r}">+</button>
-              </div>`).join('')}
-          </div>
-          <div class="spend">
-            ${costKeys.map((k) => `<button class="btn tiny" data-action="spend" data-player="${i}" data-cost="${k}" ${canAfford(p.hand, COSTS[k].cost) ? '' : 'disabled'}>${COSTS[k].label}</button>`).join('')}
-          </div>
-        </article>`).join('')}
-    </div>
-  </section>`;
-}
-
-export function renderBank(state: GameState): string {
-  const max = LAYOUTS[state.layout].bankPerResource;
-  return `
-  <section class="panel bank">
-    <h2>Bank</h2>
-    <div class="bank-row">
-      ${RESOURCES.map((r) => `<div class="bank-cell r-${r} ${state.bank[r] <= 3 ? 'low' : ''}">
-        <span>${resIcon(r)}</span><b>${state.bank[r]}</b><span class="meter" role="meter" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${state.bank[r]}" aria-label="${resLabel(r)} in bank"><i style="--w:${(state.bank[r] / max) * 100}%"></i></span>
-      </div>`).join('')}
     </div>
   </section>`;
 }
@@ -307,7 +261,7 @@ export function renderLog(state: GameState): string {
     <div class="bar" title="${n}: rolled ${freq[n] ?? 0}×"><i style="--h:${((freq[n] ?? 0) / maxF) * 100}%"></i><span>${n}</span></div>`).join('');
   const items = state.rollLog.slice(0, 30).map((e) => {
     const parts = e.paid.flatMap((h, i) => handTotal(h) ? [`<span class="who" style="--c:${state.players[i]?.color}">${escapeHtml(state.players[i]?.name ?? '?')}</span> ${handChips(h)}`] : []);
-    return `<li><b class="${e.roll === 6 || e.roll === 8 ? 'hot' : ''}">${e.roll}</b> ${parts.length ? parts.join(' ') : '<span class="muted">—</span>'}${e.shortages.length ? ' <span class="warn-inline">bank short</span>' : ''}</li>`;
+    return `<li><b class="${e.roll === 6 || e.roll === 8 ? 'hot' : ''}">${e.roll}</b> ${parts.length ? parts.join(' ') : '<span class="muted">—</span>'}</li>`;
   }).join('');
   return `
   <section class="panel log">

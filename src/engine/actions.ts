@@ -1,16 +1,7 @@
 import { buildBoard } from '../board/geometry';
 import { hexCount } from '../board/layouts';
-import { RESOURCES, type GameState, type Hand, type LayoutId, type Resource, type Terrain } from '../types';
-import { emptyHand, fullBank } from './bank';
+import type { GameState, LayoutId, Terrain } from '../types';
 import { computeProduction, type ProductionResult } from './production';
-
-export const COSTS = {
-  road: { label: 'Road', cost: { wood: 1, brick: 1 } },
-  settlement: { label: 'Settlement', cost: { wood: 1, brick: 1, sheep: 1, wheat: 1 } },
-  city: { label: 'City', cost: { wheat: 2, ore: 3 } },
-  dev: { label: 'Dev card', cost: { sheep: 1, wheat: 1, ore: 1 } },
-} satisfies Record<string, { label: string; cost: Partial<Hand> }>;
-export type CostKey = keyof typeof COSTS;
 
 const MAX_LOG = 200;
 
@@ -25,8 +16,7 @@ export function newGame(layout: LayoutId, players: { name: string; color: string
     hexes: Array.from({ length: hexCount(layout) }, (_, id) => ({ id, terrain: null, number: null })),
     buildings: {},
     robberHex: null,
-    players: players.map((p) => ({ ...p, hand: emptyHand() })),
-    bank: fullBank(layout),
+    players: players.map((p) => ({ name: p.name, color: p.color })),
     rollLog: [],
   };
 }
@@ -98,50 +88,16 @@ export function moveRobber(state: GameState, hexId: number): GameState {
   return next;
 }
 
+/**
+ * Work out what each player collects for `roll` and add it to the roll log.
+ * Hands aren't tracked (resources are secret at the table), so nothing else changes.
+ */
 export function applyRoll(state: GameState, roll: number): { state: GameState; result: ProductionResult } {
   const result = computeProduction(state, roll);
   const next = clone(state);
-  result.paid.forEach((hand, i) => {
-    for (const r of RESOURCES) {
-      next.players[i].hand[r] += hand[r];
-      next.bank[r] -= hand[r];
-    }
-  });
-  next.rollLog.unshift({ roll, paid: result.paid, shortages: result.shortages.map((s) => s.resource) });
+  next.rollLog.unshift({ roll, paid: result.paid });
   next.rollLog.length = Math.min(next.rollLog.length, MAX_LOG);
   return { state: next, result };
-}
-
-export function canAfford(hand: Hand, cost: Partial<Hand>): boolean {
-  return RESOURCES.every((r) => hand[r] >= (cost[r] ?? 0));
-}
-
-/** Pay a build cost back to the bank. Returns null if the player can't afford it. */
-export function spend(state: GameState, player: number, costKey: CostKey): GameState | null {
-  const cost: Partial<Hand> = COSTS[costKey].cost;
-  if (!canAfford(state.players[player].hand, cost)) return null;
-  const next = clone(state);
-  for (const r of RESOURCES) {
-    const n = cost[r] ?? 0;
-    next.players[player].hand[r] -= n;
-    next.bank[r] += n;
-  }
-  return next;
-}
-
-/**
- * Move one card between a player's hand and the bank (delta +1 takes from the bank,
- * −1 returns to it). Covers discards, bank/port trades, and — as a −1 on one player
- * and +1 on another — steals and player trades. Returns state unchanged if impossible.
- */
-export function adjustHand(state: GameState, player: number, res: Resource, delta: 1 | -1): GameState {
-  const hand = state.players[player].hand;
-  if (delta === -1 && hand[res] === 0) return state;
-  if (delta === 1 && state.bank[res] === 0) return state;
-  const next = clone(state);
-  next.players[player].hand[res] += delta;
-  next.bank[res] -= delta;
-  return next;
 }
 
 // ── Undo history ────────────────────────────────────────────────────────────

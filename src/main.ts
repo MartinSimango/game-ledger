@@ -1,12 +1,9 @@
 import './style.css';
 import { LAYOUTS } from './board/layouts';
 import {
-  adjustHand,
   applyRoll,
   clearHex,
   commit,
-  type CostKey,
-  COSTS,
   moveRobber,
   newGame,
   placeBuilding,
@@ -15,21 +12,18 @@ import {
   setHexNumber,
   setAllowDistanceBreak,
   setHexTerrain,
-  spend,
   undo,
   violatesDistance,
 } from './engine/actions';
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
 import { loadSession, saveSession } from './storage';
-import type { GameState, LayoutId, Resource, Terrain } from './types';
+import type { GameState, LayoutId, Terrain } from './types';
 import { type Mode, renderBoard } from './ui/board';
 import {
-  renderBank,
   renderDicePad,
   renderHeader,
   renderLog,
   renderMapEditor,
-  renderPlayers,
   renderResult,
   renderSetup,
   renderToolbar,
@@ -115,8 +109,6 @@ function render() {
       <div class="col-side">
         ${renderDicePad(ui.result?.roll ?? null)}
         ${renderResult(state, ui)}
-        ${renderPlayers(state)}
-        ${renderBank(state)}
         ${renderLog(state)}
       </div>
     </main>`;
@@ -376,17 +368,6 @@ root.addEventListener('click', (e) => {
         ui.mode = 'robber';
         ui.notice = 'Rolled 7 — tap a hex to move the robber.';
       }
-      break;
-    }
-
-    case 'adj':
-      update(adjustHand(state, Number(d.player), d.res as Resource, Number(d.delta) as 1 | -1));
-      break;
-
-    case 'spend': {
-      const next = spend(state, Number(d.player), d.cost as CostKey);
-      if (next) update(next);
-      else ui.notice = `Not enough cards for a ${COSTS[d.cost as CostKey].label.toLowerCase()}.`;
       break;
     }
 

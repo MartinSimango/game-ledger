@@ -6,6 +6,7 @@ export type BuildingType = 'settlement' | 'city';
 export const RESOURCES: readonly Resource[] = ['wood', 'brick', 'sheep', 'wheat', 'ore'];
 export const TERRAINS: readonly Terrain[] = [...RESOURCES, 'desert'];
 
+/** A count of each resource, e.g. one player's payout for a roll. */
 export type Hand = Record<Resource, number>;
 
 export interface HexTile {
@@ -25,15 +26,12 @@ export interface Building {
 export interface Player {
   name: string;
   color: string;
-  hand: Hand;
 }
 
 export interface RollEntry {
   roll: number;
-  /** Cards actually paid, indexed by player. */
+  /** Cards each player collected, indexed by player. */
   paid: Hand[];
-  /** Resources nobody (or only partially) received due to bank shortage. */
-  shortages: Resource[];
 }
 
 export interface GameState {
@@ -44,7 +42,6 @@ export interface GameState {
   buildings: Record<string, Building>;
   robberHex: number | null;
   players: Player[];
-  bank: Hand;
   rollLog: RollEntry[];
   /** When true, settlements may be placed next to other buildings (to mirror the real board). */
   allowDistanceBreak?: boolean;
