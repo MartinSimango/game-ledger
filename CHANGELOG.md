@@ -1,3 +1,15 @@
+## [0.3.0](https://github.com/MartinSimango/settlers-counter/compare/v0.2.0...v0.3.0) (2026-12-26)
+
+### Features
+
+* finer board rotation with a typed angle ([8703452](https://github.com/MartinSimango/settlers-counter/commit/8703452b20f9ead9219a720b60af4fc7a751b4a2))
+* live sync across devices on the local network ([e4e84b4](https://github.com/MartinSimango/settlers-counter/commit/e4e84b4e563aed429cd86fe8f6c4a6de2b31252f))
+* rotate the board per device and add a stats tab ([cb4a6c3](https://github.com/MartinSimango/settlers-counter/commit/cb4a6c3f606b7c5b4a3ef509efde8a6e21e062c0))
+
+### Bug Fixes
+
+* never silently replace a different game with another device's ([b5d08cb](https://github.com/MartinSimango/settlers-counter/commit/b5d08cbd556fb2f747d06eeeb47dc59b6e47af97))
+
 ## [0.2.0](https://github.com/MartinSimango/settlers-counter/compare/v0.1.0...v0.2.0) (2026-12-26)
 
 ### Features
