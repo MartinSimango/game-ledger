@@ -1,3 +1,9 @@
+## [0.7.0](https://github.com/MartinSimango/settlers-counter/compare/v0.6.0...v0.7.0) (2026-12-26)
+
+### Features
+
+* 3D board you can spin, with tapping ([3019054](https://github.com/MartinSimango/settlers-counter/commit/3019054d698edfd9d1df1095b06a5067253afdf9))
+
 ## [0.6.0](https://github.com/MartinSimango/settlers-counter/compare/v0.5.0...v0.6.0) (2026-12-26)
 
 ### Features
