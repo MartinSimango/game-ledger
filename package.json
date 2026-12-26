@@ -11,9 +11,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:sync": "docker compose up -d --wait && concurrently -k -n sync,app -c green,cyan \"HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 vite --host\"",
+    "dev:sync": "docker compose up -d --wait && concurrently -k -n sync,app -c green,cyan \"PORT=3099 HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --port 5199\"",
     "build": "tsc --noEmit && tsc -p server && vite build",
-    "start": "docker compose up -d --wait && npm run build && STATIC_DIR=dist PORT=5173 node server/index.ts",
+    "start": "docker compose up -d --wait && npm run build && STATIC_DIR=dist PORT=5173 HOST=0.0.0.0 node server/index.ts",
     "server": "node server/index.ts",
     "preview": "vite preview",
     "test": "vitest run"
