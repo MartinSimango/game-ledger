@@ -42,6 +42,8 @@ export interface UIState {
   rotation: number;
   /** Board tilt in degrees, so its angles match the view from this person's seat (not synced). */
   tilt: number;
+  /** Flat board or 3D (per device). */
+  dim: '2d' | '3d';
   /** Set when a different game from another device replaced this device's game (description of the backup). */
   backup: string | null;
   /** Keyboard map entry: type letters, numbers, or both. */

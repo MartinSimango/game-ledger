@@ -32,6 +32,7 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 ![Entering the map in letters-only mode](docs/map-entry.png)
 
 ### Board view
+- **3D board:** switch **2D / 3D** on the board (per device). Thick tiles with little trees, wheat, rocks, sheep and dunes, raised number tokens, houses, cities, roads, the robber, harbors on the water and a wooden frame, with light and shadows. Drag to turn it, pinch or scroll to zoom, **Reset view** to start again. The game master can build, lay roads and move the robber by tapping in 3D, with the same rules as the flat board. Map editing uses the flat board. The 3D engine (three.js) only downloads when someone turns 3D on.
 - **Tilt the board** (0–60°) so its angles match how the real board looks from your seat. A board seen across a table looks squashed front-to-back, so the straight-down drawing can seem too sharp-angled. Tokens and pieces stay round and readable. Per device, remembered, and double-click **Tilt** to reset.
 - **Sea frame:** the island sits in a sea inside one big hexagon with a wooden rim, like the printed frame, and harbors float in the water. It turns with the board.
 - **Rotate the board** to match your side of the table: ↺ / ↻ turn it 15° at a time, or type any angle in the degrees box and press `Enter` (`↑` / `↓` nudge it by 1°). The rotation is per device and never synced, so everyone can turn their own screen. Numbers and pieces stay upright.

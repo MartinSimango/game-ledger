@@ -120,6 +120,7 @@ const ui: UIState = {
   ledgerFilter: 'all',
   rotation: loadRotation(),
   tilt: normalizeTilt(Number(localStorage.getItem('settlers-counter/tilt-deg'))),
+  dim: localStorage.getItem('settlers-counter/view3d') === '3d' ? '3d' : '2d',
   entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
@@ -145,15 +146,85 @@ function loadRotation(): number {
   return normalizeDegrees((Number(localStorage.getItem('settlers-counter/rotation')) || 0) * 60);
 }
 
+// ── 3D board (loaded on demand) ─────────────────────────────────────────────
+
+type Board3DInstance = import('./three/board3d').Board3D;
+let board3d: Board3DInstance | null = null;
+let board3dLoading: Promise<void> | null = null;
+const glOk = (() => {
+  try {
+    const c = document.createElement('canvas');
+    return !!(c.getContext('webgl2') || c.getContext('webgl'));
+  } catch {
+    return false;
+  }
+})();
+
+function loadCamera() {
+  try {
+    return JSON.parse(localStorage.getItem('settlers-counter/camera3d') ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+function ensure3d(): Promise<void> {
+  board3dLoading ??= import('./three/board3d')
+    .then((mod) => {
+      board3d = new mod.Board3D({
+        onPick: (pick) => runAction(pick),
+        onCamera: (camera) => localStorage.setItem('settlers-counter/camera3d', JSON.stringify(camera)),
+        savedCamera: loadCamera(),
+      });
+      (window as unknown as { __board3d?: Board3DInstance }).__board3d = board3d; // handy for tests
+      render();
+    })
+    .catch(() => {
+      board3dLoading = null;
+      ui.dim = '2d';
+      ui.notice = 'Couldn’t load the 3D board. Reload the page to try again.';
+      render();
+    });
+  return board3dLoading;
+}
+
+/** After a render: put the 3D canvas into the page's slot and show this state. */
+function sync3d(state: GameState, view: { mode: Mode; highlightRoll: number | null; myBest: number[] }) {
+  const slot = root.querySelector<HTMLElement>('.board3d-slot');
+  if (!slot) return;
+  if (!board3d) {
+    slot.innerHTML = '<p class="board3d-loading">Loading 3D…</p>';
+    void ensure3d();
+    return;
+  }
+  board3d.mount(slot);
+  board3d.update(state, { mode: view.mode === 'map' ? 'view' : view.mode, highlightRoll: view.highlightRoll, myBest: view.myBest, rotation: ui.rotation });
+}
+
 function setTilt(degrees: number) {
   ui.tilt = normalizeTilt(degrees);
   localStorage.setItem('settlers-counter/tilt-deg', String(ui.tilt));
 }
 
-/** Rotation and tilt controls over the board (both per device). */
-function boardTools(): string {
+/** Rotation and tilt controls over the board (both per device), or the 3D view's controls. */
+function boardTools(show3d = false, forcedFlat = false): string {
+  const dims = `
+            <div class="dim-switch" role="group" aria-label="Board view">
+              <button class="${ui.dim === '2d' ? 'on' : ''}" data-action="dim" data-dim="2d" aria-pressed="${ui.dim === '2d'}">2D</button>
+              <button class="${ui.dim === '3d' ? 'on' : ''}" data-action="dim" data-dim="3d" aria-pressed="${ui.dim === '3d'}" ${glOk ? '' : 'disabled title="This browser can\'t draw 3D"'}>3D</button>
+            </div>`;
+  if (show3d) {
+    return `
+          <div class="board-tools">
+            ${dims}
+            <button class="reset-3d" data-action="reset-3d" title="Back to the starting view">Reset view</button>
+            <span class="tools-hint">Drag to turn · pinch or scroll to zoom</span>
+          </div>`;
+  }
   return `
           <div class="board-tools">
+            ${dims}
+            ${forcedFlat ? '<span class="tools-hint">Map editing uses the flat board</span>' : ''}
             <div class="tools-row">
               <button data-action="rotate" data-dir="-1" aria-label="Turn the board ${ROTATE_STEP}° anticlockwise" title="Turn ${ROTATE_STEP}° anticlockwise">↺</button>
               <label class="angle" title="Type an angle and press Enter">
@@ -509,19 +580,25 @@ function renderGame() {
   if (ui.view === 'ledger') {
     root.innerHTML = header + renderLedgerView(state, me);
     animateSpin();
+    if (ui.dim === '3d' && glOk) {
+      const { shown, entry } = ledgerShown(state);
+      const myBestShown = me !== null ? playerOutlooks(shown)[me]?.bestRolls ?? [] : [];
+      sync3d(shown, { mode: 'view', highlightRoll: entry?.kind === 'roll' && entry.roll !== 7 ? entry.roll ?? null : null, myBest: myBestShown });
+    }
     return;
   }
   const myBest = me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [];
   const ended = gameEnded(state);
   const edit = canEdit() && !ended;
   const editingMap = edit && ui.mode === 'map';
+  const show3d = ui.dim === '3d' && glOk && !editingMap;
   root.innerHTML = `
     ${header}
     <main class="table ${freshRoll ? 'fresh' : ''} ${editingMap ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">
-          ${renderBoard(state, boardView(myBest))}
-          ${boardTools()}
+          ${show3d ? '<div class="board3d-slot"></div>' : renderBoard(state, boardView(myBest))}
+          ${boardTools(show3d, ui.dim === '3d' && editingMap)}
         </div>
         ${ended ? '' : edit ? renderToolbar(state, ui) : viewerNote(myBest)}
       </div>
@@ -540,6 +617,10 @@ function renderGame() {
     ${ui.endGame && canEdit() && !ended ? renderEndGameConfirm(state, ui.endGame.winner) : ''}`;
   freshRoll = false;
   animateSpin();
+  if (show3d) {
+    const bv = boardView(myBest);
+    sync3d(state, { mode: bv.mode, highlightRoll: bv.highlightRoll, myBest });
+  }
   if (ui.showInvite) void fillQr(currentInviteLink());
   if (ui.rollEntry !== null) {
     const input = root.querySelector<HTMLInputElement>('#roll-entry');
@@ -750,8 +831,8 @@ function renderLedgerView(live: GameState, me: number | null): string {
     <main class="table ledger-view">
       <div class="col-board">
         <div class="board-wrap">
-          ${renderLedgerBoard()}
-          ${boardTools()}
+          ${ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderLedgerBoard()}
+          ${boardTools(ui.dim === '3d' && glOk)}
         </div>
         ${replayBar}
       </div>
@@ -1206,7 +1287,13 @@ root.addEventListener('click', (e) => {
   // Clicks inside a dialog shouldn't reach the backdrop that closes it.
   const stop = target.closest('[data-stop]');
   if (stop && el.contains(stop)) return;
-  const d = el.dataset;
+  runAction(el.dataset);
+});
+
+type ActionData = { [key: string]: string | undefined };
+
+/** Everything a tap can do, keyed by data-action. The 3D board calls this too. */
+function runAction(d: ActionData) {
 
   // Screens that don't need a game loaded.
   switch (d.action) {
@@ -1241,7 +1328,8 @@ root.addEventListener('click', (e) => {
       return render();
     case 'copy-invite': {
       const input = root.querySelector<HTMLInputElement>('#invite-link');
-      if (input) void copyText(input).then((ok) => { (el as HTMLElement).textContent = ok ? 'Copied ✓' : 'Select & copy'; });
+      const button = root.querySelector<HTMLElement>('[data-action="copy-invite"]');
+      if (input) void copyText(input).then((ok) => { if (button) button.textContent = ok ? 'Copied ✓' : 'Select & copy'; });
       return;
     }
     case 'view':
@@ -1272,6 +1360,14 @@ root.addEventListener('click', (e) => {
     case 'rotate':
       setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
       return redrawBoard();
+    case 'dim':
+      ui.dim = d.dim === '3d' && glOk ? '3d' : '2d';
+      localStorage.setItem('settlers-counter/view3d', ui.dim);
+      return render();
+    case 'reset-3d':
+      localStorage.removeItem('settlers-counter/camera3d');
+      board3d?.resetView(ui.rotation);
+      return;
   }
 
   if (!session || !canEdit()) return;
@@ -1462,6 +1558,6 @@ root.addEventListener('click', (e) => {
       return;
   }
   render();
-});
+}
 
 void boot();

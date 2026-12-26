@@ -27,7 +27,7 @@ function edgeEnds(geom: BoardGeom, edge: EdgeGeom, fraction = 1) {
 const n1 = (v: number) => v.toFixed(1);
 
 /** Where a coastal edge's harbor badge sits: just out to sea, facing away from its hex. */
-function harborSpot(geom: BoardGeom, edge: EdgeGeom) {
+export function harborSpot(geom: BoardGeom, edge: EdgeGeom) {
   const { a, b, mx, my } = edgeEnds(geom, edge);
   const hex = geom.hexes[edge.hexIds[0]];
   const len = Math.hypot(mx - hex.cx, my - hex.cy) || 1;
