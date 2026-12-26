@@ -1,0 +1,23 @@
+# Postgres for live sync. Bound to localhost only; the Node server is what devices talk to.
+name: settlers-counter
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: settlers
+      POSTGRES_PASSWORD: settlers
+      POSTGRES_DB: settlers
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - settlers-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U settlers -d settlers"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  settlers-db:

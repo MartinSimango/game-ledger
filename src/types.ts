@@ -32,6 +32,10 @@ export interface RollEntry {
   roll: number;
   /** Cards each player collected, indexed by player. */
   paid: Hand[];
+  /** What the robber's hex would have produced, per player. */
+  blocked?: Hand[];
+  /** When the roll was entered (ms since epoch) — lets other devices spot a new roll. */
+  at?: number;
 }
 
 export interface GameState {

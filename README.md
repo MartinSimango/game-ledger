@@ -40,10 +40,16 @@ It's a counter, not a game. It deliberately **doesn't track anyone's hand or the
 - **Robber:** a hex with the robber on it pays nothing, and the payout card shows who it blocked. On a 7 you're asked to move the robber.
 - **Roll log:** what each roll paid out, plus a chart of how often each number has come up.
 
+### Live sync (optional)
+- Run the small sync server on one computer and **every phone, tablet and laptop on your Wi-Fi shares the same game**. A roll tapped on any device shows the payout card on all of them, and so do builds, robber moves and undo.
+- The shared game is kept in **PostgreSQL (in Docker)**, so it survives restarts.
+- The first device to connect uploads its saved game, so a map you've already entered isn't lost.
+- A badge in the header shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages).
+
 ### Housekeeping
-- **Undo** for your last 50 actions.
+- **Undo** for your last 50 actions, shared between devices when live sync is on.
 - **Auto-save:** the game is stored in your browser, so a refresh or a closed tab doesn't lose it.
-- **Works on phones, tablets and laptops.** Everything runs in the browser; there's no server.
+- **Works on phones, tablets and laptops.**
 
 ### Deliberately left out
 - **Hands and the bank.** Players keep their cards secret, so the app doesn't count them, and the bank is treated as unlimited.
@@ -67,18 +73,40 @@ npm test             # unit tests (Vitest)
 npm run build        # type-check + production build into dist/
 ```
 
+### Live sync on your local network
+
+Needs Docker (Docker Desktop or OrbStack).
+
+```bash
+npm run dev:sync     # starts Postgres in Docker, the sync server and the app
+```
+
+Then open `http://<this computer's IP>:5173` on every device on the same Wi-Fi. On macOS, `ipconfig getifaddr en0` prints the IP.
+
+- **Open it on the device that already has your map first.** If the server has no game yet, that device's saved game becomes the shared one.
+- `npm start` does the same with a production build (one Node process serves the app and the sync API on port 5173).
+- Postgres listens on `127.0.0.1:5434` only. Devices talk to the Node server, never to the database directly.
+- There's no login: **anyone on your network who opens the address can change the game.** It's meant for your own Wi-Fi at the table, not the internet.
+- To wipe the shared game, press **New game**, or delete the data with `docker compose down -v`.
+
 ## How it's built
 
-Vanilla TypeScript and Vite, with the board drawn as SVG. There's no UI framework.
+Vanilla TypeScript and Vite, with the board drawn as SVG. There's no UI framework. The optional sync server is a single Node file (run as TypeScript directly by Node) with Postgres behind it.
 
 ```
 src/
   board/       hex layouts and geometry (corner sharing and adjacency for the distance rule)
   engine/      pure game logic: production, actions, undo, keyboard entry
   ui/          board renderer and panels
+  sync.ts      live sync client: load, push with version check, receive updates (SSE)
   main.ts      app state and event handling
+server/
+  index.ts     sync server: one shared game in Postgres, pushed to all browsers over SSE
+docker-compose.yml   Postgres for the sync server
 tests/         Vitest specs for the engine
 ```
+
+Every save sends the version it was based on. If another device saved first, the server refuses (HTTP 409) and the device switches to the newer game, so two people tapping at once never overwrite each other silently.
 
 The game logic in `src/engine/` doesn't touch the DOM. Every action takes a state and returns a new one, which makes undo and testing straightforward.
 

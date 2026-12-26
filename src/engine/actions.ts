@@ -95,7 +95,7 @@ export function moveRobber(state: GameState, hexId: number): GameState {
 export function applyRoll(state: GameState, roll: number): { state: GameState; result: ProductionResult } {
   const result = computeProduction(state, roll);
   const next = clone(state);
-  next.rollLog.unshift({ roll, paid: result.paid });
+  next.rollLog.unshift({ roll, paid: result.paid, blocked: result.blocked, at: Date.now() });
   next.rollLog.length = Math.min(next.rollLog.length, MAX_LOG);
   return { state: next, result };
 }

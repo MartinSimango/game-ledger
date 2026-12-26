@@ -15,9 +15,11 @@ import {
   undo,
   violatesDistance,
 } from './engine/actions';
+import { emptyHand, type ProductionResult } from './engine/production';
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
 import { loadSession, saveSession } from './storage';
-import type { GameState, LayoutId, Terrain } from './types';
+import { pushSession, startSync, type SyncStatus } from './sync';
+import type { GameState, LayoutId, RollEntry, Terrain } from './types';
 import { type Mode, renderBoard } from './ui/board';
 import {
   renderDicePad,
@@ -26,6 +28,7 @@ import {
   renderMapEditor,
   renderResult,
   renderSetup,
+  renderSyncStatus,
   renderToolbar,
   terrainPreview,
   type UIState,
@@ -86,8 +89,87 @@ function nextIncompleteHex(state: GameState, from: number): number | null {
 function update(next: GameState) {
   if (!session || next === session.state) return;
   session = commit(session, next);
-  saveSession(session);
+  persist();
 }
+
+/** Save locally and share with other devices (when a sync server is present). */
+function persist() {
+  saveSession(session);
+  pushSession(session);
+}
+
+// ── Live sync ───────────────────────────────────────────────────────────────
+
+const sync: { status: SyncStatus; clients: number } = { status: 'local', clients: 1 };
+
+function rollResult(entry: RollEntry): ProductionResult {
+  return { roll: entry.roll, paid: entry.paid, blocked: entry.blocked ?? entry.paid.map(() => emptyHand()) };
+}
+
+/** Another device changed the game: adopt it, keeping this device's own view (mode, selection). */
+function applyRemote(remote: Session | null, conflict: boolean) {
+  const before = session?.state.rollLog[0];
+  const hadGame = session !== null;
+  session = remote;
+  saveSession(session);
+  if (!session) {
+    ui.result = null;
+    render();
+    return;
+  }
+  const state = session.state;
+  const top = state.rollLog[0];
+  if (top && (top.at ?? 0) > (before?.at ?? 0)) {
+    // A new roll was entered elsewhere — show everyone what they get.
+    ui.result = rollResult(top);
+    ui.rollSeq++;
+    freshRoll = true;
+  } else if (!top || (before && (top.at ?? 0) < (before.at ?? 0))) {
+    ui.result = null; // that roll was undone
+  }
+  // Joining a game whose map is already entered: start ready to play, not editing.
+  if (!hadGame && ui.mode === 'map' && mapComplete(state)) {
+    ui.mode = 'build';
+    ui.focus = null;
+  }
+  if (ui.selectedHex !== null && ui.selectedHex >= state.hexes.length) ui.selectedHex = null;
+  if (ui.selectedPlayer >= state.players.length) ui.selectedPlayer = 0;
+  if (conflict) ui.notice = 'Another device changed the game at the same moment, so you are seeing their version.';
+
+  // Keep anything half-typed in the map entry boxes.
+  const active = document.activeElement as HTMLInputElement | null;
+  const typing = active && (active.id === 'kb-terrain' || active.id === 'kb-number')
+    ? { id: active.id, hex: ui.selectedHex, ...entryValues() }
+    : null;
+  render();
+  if (typing && typing.hex === ui.selectedHex) {
+    const { terrain, number } = entryInputs();
+    if (terrain && number) {
+      terrain.value = typing.terrain;
+      number.value = typing.number;
+      const el = typing.id === 'kb-terrain' ? terrain : number;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }
+}
+
+function entryValues() {
+  const { terrain, number } = entryInputs();
+  return { terrain: terrain?.value ?? '', number: number?.value ?? '' };
+}
+
+startSync(session, {
+  onRemote: (remote, { conflict }) => applyRemote(remote, conflict),
+  onStatus: (status, clients) => {
+    sync.status = status;
+    if (clients) sync.clients = clients;
+    const el = root.querySelector('#sync-status');
+    if (el) el.outerHTML = renderSyncStatus(sync.status, sync.clients);
+  },
+}).then((initial) => {
+  if (initial !== session) applyRemote(initial, false);
+});
 
 // ── Render ──────────────────────────────────────────────────────────────────
 
@@ -99,7 +181,7 @@ function render() {
   const state = session.state;
   const highlight = ui.result && ui.result.roll !== 7 && ui.mode !== 'map' ? ui.result.roll : null;
   root.innerHTML = `
-    ${renderHeader(session.history.length > 0)}
+    ${renderHeader(session.history.length > 0, renderSyncStatus(sync.status, sync.clients))}
     <main class="table ${freshRoll ? 'fresh' : ''} ${ui.mode === 'map' ? 'editing' : ''}">
       <div class="col-board">
         <div class="board-wrap">${renderBoard(state, { mode: ui.mode, selectedHex: ui.mode === 'map' ? ui.selectedHex : null, highlightRoll: highlight })}</div>
@@ -158,7 +240,7 @@ root.addEventListener('submit', (e) => {
     color: setup.colors[i],
   }));
   session = { state: newGame(setup.layout, players), history: [] };
-  saveSession(session);
+  persist();
   Object.assign(ui, { mode: 'map', result: null, selectedPlayer: 0, notice: null });
   selectHex(0);
   render();
@@ -283,17 +365,19 @@ root.addEventListener('click', (e) => {
   switch (d.action) {
     case 'undo':
       session = undo(session);
-      saveSession(session);
+      persist();
       ui.result = null;
       break;
 
     case 'new-game':
-      if (!confirm('Start a new game? The current board and hands will be cleared.')) return;
+      if (!confirm(sync.status === 'local'
+        ? 'Start a new game? The current board will be cleared.'
+        : 'Start a new game? The board will be cleared on every connected device.')) return;
       setup.layout = state.layout;
       setup.count = state.players.length;
       state.players.forEach((p, i) => { setup.names[i] = p.name; setup.colors[i] = p.color; });
       session = null;
-      saveSession(null);
+      persist();
       ui.result = null;
       break;
 

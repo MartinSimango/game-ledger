@@ -11,13 +11,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev:sync": "docker compose up -d --wait && concurrently -k -n sync,app -c green,cyan \"HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 vite --host\"",
+    "build": "tsc --noEmit && tsc -p server && vite build",
+    "start": "docker compose up -d --wait && npm run build && STATIC_DIR=dist PORT=5173 node server/index.ts",
+    "server": "node server/index.ts",
     "preview": "vite preview",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "concurrently": "^10.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

@@ -73,7 +73,8 @@ describe('production', () => {
     const { state, result } = applyRoll(s, 8);
     expect(result.paid[0]).toMatchObject({ wood: 1, wheat: 1 });
     expect(result.paid[1].wood).toBe(1);
-    expect(state.rollLog[0]).toEqual({ roll: 8, paid: result.paid });
+    expect(state.rollLog[0]).toMatchObject({ roll: 8, paid: result.paid, blocked: result.blocked });
+    expect(state.rollLog[0].at).toBeTypeOf('number');
     expect(state.players[0]).toEqual(s.players[0]); // players only hold a name and colour
   });
 

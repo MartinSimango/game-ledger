@@ -130,13 +130,24 @@ input[type='color'] { width: 44px; height: 40px; padding: 2px; border: 1.5px sol
 /* ── Main layout ─────────────────────────────────────── */
 
 .topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  display: flex; align-items: center; gap: 0.6rem 1rem; flex-wrap: wrap;
   padding: 0.9rem clamp(1rem, 3vw, 2rem);
   color: var(--paper);
 }
 .topbar h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.01em; font-variation-settings: 'SOFT' 100; }
 .topbar h1::before { content: '⬢ '; color: var(--brass-hi); font-size: 0.8em; }
-.topbar-actions { display: flex; gap: 0.5rem; }
+.topbar-actions { display: flex; gap: 0.5rem; margin-left: auto; }
+.sync {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-size: 0.78rem; font-weight: 600; color: rgba(243, 232, 207, 0.75);
+  padding: 0.25rem 0.65rem; border-radius: 999px; background: rgba(11, 31, 39, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(243, 232, 207, 0.15); white-space: nowrap;
+}
+.sync::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #8a8a8a; }
+.sync-live::before { background: #5fd17a; box-shadow: 0 0 0 3px rgba(95, 209, 122, 0.25); animation: live 2s ease-in-out infinite; }
+.sync-connecting::before { background: var(--brass-hi); }
+@keyframes live { 50% { box-shadow: 0 0 0 5px rgba(95, 209, 122, 0); } }
+@media (max-width: 480px) { .sync { font-size: 0.7rem; padding: 0.2rem 0.5rem; } }
 .topbar h1, .topbar .btn { white-space: nowrap; }
 @media (max-width: 480px) {
   .topbar h1 { font-size: 1.2rem; }

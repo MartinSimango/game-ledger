@@ -74,10 +74,21 @@ function miniBoard(rows: number[]): string {
 
 // ── Main screen ────────────────────────────────────────────────────────────
 
-export function renderHeader(canUndo: boolean): string {
+export function renderSyncStatus(status: 'local' | 'connecting' | 'live', clients: number): string {
+  const label = status === 'live'
+    ? `Live · ${clients} ${clients === 1 ? 'device' : 'devices'}`
+    : status === 'connecting' ? 'Reconnecting…' : 'This device only';
+  const title = status === 'local'
+    ? 'No sync server here, so the game is saved on this device only.'
+    : 'Changes are shared with every device connected to this address.';
+  return `<span id="sync-status" class="sync sync-${status}" title="${title}" role="status">${label}</span>`;
+}
+
+export function renderHeader(canUndo: boolean, syncStatus = ''): string {
   return `
   <header class="topbar">
     <h1>Settlers Counter</h1>
+    ${syncStatus}
     <div class="topbar-actions">
       <button class="btn ghost" data-action="undo" ${canUndo ? '' : 'disabled'} title="Undo last action">↶ Undo</button>
       <button class="btn ghost" data-action="new-game">New game</button>
