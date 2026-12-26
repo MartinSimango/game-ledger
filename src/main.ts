@@ -44,7 +44,7 @@ const ui: UIState = {
   result: null,
   rollSeq: 0,
   notice: null,
-  entryFields: (localStorage.getItem('roll-ledger/entry-fields') as EntryFields | null) ?? 'both',
+  entryFields: ((localStorage.getItem('settlers-counter/entry-fields') ?? localStorage.getItem('roll-ledger/entry-fields')) as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
 };
@@ -343,7 +343,7 @@ root.addEventListener('click', (e) => {
 
     case 'entry-mode':
       ui.entryFields = d.fields as EntryFields;
-      localStorage.setItem('roll-ledger/entry-fields', ui.entryFields);
+      localStorage.setItem('settlers-counter/entry-fields', ui.entryFields);
       ui.entryStatus = null;
       // Numbers-only can't start on a desert.
       if (ui.selectedHex !== null && ui.entryFields === 'number' && state.hexes[ui.selectedHex].terrain === 'desert') {

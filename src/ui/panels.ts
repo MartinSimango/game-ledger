@@ -43,8 +43,8 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
   <main class="setup">
     <div class="setup-card">
       <p class="eyebrow">Table companion</p>
-      <h1>Roll Ledger</h1>
-      <p class="lede">Copy your real board in, call out the dice, and this keeps track of who gets what.</p>
+      <h1>Settlers Counter</h1>
+      <p class="lede">Copy your real board in, call out the dice, and see what every player collects.</p>
       <form id="setup-form">
         <fieldset class="layout-pick">
           <legend>Board</legend>
@@ -62,6 +62,7 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
         </fieldset>
         <button type="submit" class="btn primary big">Lay out the board →</button>
       </form>
+      <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/settlers-counter" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
     </div>
   </main>`;
 }
@@ -76,7 +77,7 @@ function miniBoard(rows: number[]): string {
 export function renderHeader(canUndo: boolean): string {
   return `
   <header class="topbar">
-    <h1>Roll Ledger</h1>
+    <h1>Settlers Counter</h1>
     <div class="topbar-actions">
       <button class="btn ghost" data-action="undo" ${canUndo ? '' : 'disabled'} title="Undo last action">↶ Undo</button>
       <button class="btn ghost" data-action="new-game">New game</button>
