@@ -1,9 +1,11 @@
-# Hex Ledger features
+# Game Ledger features
 
-The full list of what Hex Ledger does. [Back to the README](../README.md).
+The full list of what Game Ledger does. [Back to the README](../README.md).
 
 ## Contents
 
+- [Choosing a game](#choosing-a-game)
+- [Scrabble](#scrabble)
 - [Ledger and replay](#ledger-and-replay)
 - [Board setup](#board-setup)
 - [Board view](#board-view)
@@ -16,6 +18,26 @@ The full list of what Hex Ledger does. [Back to the README](../README.md).
 - [Housekeeping](#housekeeping)
 - [Deliberately left out](#deliberately-left-out)
 
+## Choosing a game
+- When the game master starts a new game they pick **which game** it is: **Catan** (hex-tile settling, with a board, dice, roads and harbors) or **Scrabble**. The rest of the setup changes to fit: board and map options for Catan, just players for Scrabble. The name of the game being played is shown in the header and in the page title.
+- Everything below under *Ledger and replay*, *Game master and players* and *Housekeeping* works the same in both games: the ledger, replay, undo, invite links, live sync, End game.
+- Older saved games open as Catan games.
+
+## Scrabble
+Play on your real board with your own tiles. The game master (or whoever keeps score) enters each move, and Game Ledger works out the points.
+- **Board:** the standard 15×15 board with double and triple letter and word squares and the centre star.
+- **Enter a word:** tap the square where it starts, tap it again (or press **Across / Down**) to turn it, and type only the **new tiles** you placed. Tiles already on the board are stepped over for you. Type `?` before a letter for a **blank**.
+- **Scored for you:** you see the words you made, including cross-words, and the total as you type. Premium squares count only for newly placed tiles, word multipliers stack, blanks score nothing, and using all seven tiles adds the **50-point bingo**. If your house rules differ, type the score yourself.
+- **No dictionary on purpose.** The players are the judges. If a word is challenged off, **Word rejected** takes it off the board and removes its score, and the turn is lost. **Challenge failed** makes the challenger skip a turn.
+- **Swap a blank (house rule):** press **🔁 Swap a blank**, tap a blank on the board, and it becomes the real letter tile (scoring that letter's value from then on), either together with a word or as a turn of its own (**Swap only**). The blank goes back to the player's rack. A rejected word takes its swap back too.
+- **Turn the board to face you:** the flat board turns in 90° steps (↺ ↻) or to any angle you type, on your device only, just like turning the real board around the table.
+- **3D board:** switch to **3D** to spin, tilt and zoom a wooden board with raised tiles. Tapping a square works in 3D too, and everyone (players included) can look around on their own device.
+- **Pass, exchange, undo:** turns rotate automatically, and you can enter a move for any player. Undo and redo take back anything.
+- **Scores and stats:** a sorted scoreboard showing whose turn it is, plus a Stats tab with each player's words, average, best play and bingos, and a count of tiles not yet on the board.
+- **Ending:** **End game** asks for the tiles left on each rack and who went out, takes those points off, gives them to the player who went out, and records the winner.
+- **Ledger and replay:** "Anna played QUIZ for 52 (QUIZ 52, +50 for using all seven tiles)", passes, challenges and the final adjustments are all written down, and you can replay the board move by move.
+- Racks and the bag stay secret, like everyone's cards in Catan.
+
 ## Ledger and replay
 - **Ledger tab, for everyone:** a plain-language record of the whole game, newest first: "Blue built a settlement on Ore 9 · Wheat 3 · Wood 3 (2:1 wheat harbor)", "Red built a road", "8 rolled: Red received +1 Wheat", "Orange took Largest army", plus map edits, harbors, robber moves and the game start. Filter by player or show only rolls.
 - **Replay:** tap any entry to see the board and scoreboard exactly as they were at that moment, step back and forward, drag the slider, or press ▶ Play to watch the game unfold. Each device replays on its own, so it doesn't disturb the table.
@@ -23,6 +45,8 @@ The full list of what Hex Ledger does. [Back to the README](../README.md).
 - Replay uses the copies the sync server keeps of every save. On the one-device version you still get the ledger, but not replay.
 
 ## Board setup
+*The sections from here to Points are about the Catan game.*
+
 - **Room to work:** in Edit map the board takes most of the screen, with the editor beside it.
 - **Set up, then Start game.** A new game opens in **Edit map**: lay out the terrain, numbers and harbors (or randomise them), then press **Start game**. Building and rolling unlock once the game starts.
 - **Map stays editable until the first build.** After starting you can still edit or shuffle the map, right up until the first settlement, city or road goes down. Undo that build and the map opens up again. Games saved by older versions count as started, and locked if anything is built.
@@ -84,7 +108,7 @@ The full list of what Hex Ledger does. [Back to the README](../README.md).
 - **Anyone can start their own game** from the home screen and run it as game master. One server can host many games at once, each with its own code.
 - **End game** (game master): after a confirmation that also records the winner (the points leader is suggested; pick someone else if victory-point cards decide it), play stops and everyone sees the final standings. The ledger records it, and Undo reopens the game.
 - **New game** (game master) starts a fresh game under the same code and passwords, so everyone stays connected. The previous game stays one undo away.
-- The game is stored in **a SQLite file on the host computer** (`~/.hex-ledger/`, no Docker or database service), so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
+- The game is stored in **a SQLite file on the host computer** (`~/.game-ledger/`, no Docker or database service), so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
 
 ## Housekeeping
 - **Undo and redo** for the last 50 actions (`⌘Z` / `⇧⌘Z`, or Ctrl on Windows and Linux), seen on every device.

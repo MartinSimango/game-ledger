@@ -33,7 +33,7 @@ describe('storage with the old names', () => {
     localStorage.setItem('settlers-counter/tilt-deg', '10');
     store.local.set('tilt-deg', '40');
     expect(store.local.get('tilt-deg')).toBe('40');
-    expect(localStorage.getItem('hex-ledger/tilt-deg')).toBe('40');
+    expect(localStorage.getItem('game-ledger/tilt-deg')).toBe('40');
     expect(localStorage.getItem('settlers-counter/tilt-deg')).toBe('10');
   });
 

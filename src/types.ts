@@ -42,8 +42,47 @@ export interface RollEntry {
   at?: number;
 }
 
+/** Which game a session is. Missing on older saves, which are all the hex-tile game. */
+export type GameKind = 'catan' | 'scrabble';
+
+/** One tile placed in a Scrabble play (a blank is worth 0 but stands for `letter`). */
+export interface ScrabbleTile {
+  r: number;
+  c: number;
+  letter: string;
+  blank?: boolean;
+}
+
+/** One step of a Scrabble game, in order. The board and scores are worked out from these. */
+export interface ScrabbleTurn {
+  player: number;
+  kind: 'play' | 'pass' | 'exchange' | 'skip' | 'adjust' | 'swap';
+  tiles?: ScrabbleTile[];
+  words?: { word: string; score: number }[];
+  /** Blanks on the board swapped for the real letter tile before this step (house rule). */
+  swaps?: { r: number; c: number }[];
+  /** Points this step is worth (negative for an end-of-game penalty). */
+  score: number;
+  bingo?: boolean;
+  /** The game master typed a different score from the one worked out. */
+  override?: boolean;
+  /** The play was challenged off: its tiles come off the board and it scores nothing. */
+  rejected?: boolean;
+  /** Plain-language reason for a skip or an adjustment. */
+  note?: string;
+  at: number;
+}
+
+export interface ScrabbleData {
+  turns: ScrabbleTurn[];
+}
+
 export interface GameState {
   version: 1;
+  /** Which game this is. Missing = the hex-tile game. */
+  game?: GameKind;
+  /** Scrabble only. */
+  scrabble?: ScrabbleData;
   /** Random id given to each new game, so devices can tell a different game from an update. */
   gameId?: string;
   layout: LayoutId;
@@ -77,7 +116,8 @@ export interface GameState {
 
 export type LedgerKind =
   | 'created' | 'start' | 'map' | 'harbor' | 'settlement' | 'city' | 'road' | 'removed'
-  | 'robber' | 'roll' | 'award' | 'option' | 'rewind' | 'end';
+  | 'robber' | 'roll' | 'award' | 'option' | 'rewind' | 'end'
+  | 'play' | 'pass' | 'exchange' | 'challenge' | 'adjust' | 'swap';
 
 export interface LedgerEntry {
   /** Unique, so an entry can be matched to the saved board it belongs to. */

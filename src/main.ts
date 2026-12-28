@@ -35,15 +35,17 @@ import {
 import { applyHexEntry, type EntryFields, entryIsPending, hexEntryText, parseTerrainKey } from './engine/entry';
 import { emptyHand, type ProductionResult } from './engine/production';
 import { addEntries, withLedger } from './engine/ledger';
+import { currentPlayer as scrabbleTurn, isScrabble, newScrabbleGame, MAX_SCRABBLE_PLAYERS, turnsOf as scrabbleTurns } from './engine/scrabble/actions';
 import { shuffleHarbors, shuffleMap, shuffleNumbers, shuffleTerrain } from './engine/random';
 import { frameVersions, type SavedVersion } from './replay';
 import { playerOutlooks } from './engine/stats';
+import { gameName } from './games';
 import { local, session as tabStore } from './store';
 import { forgetGmPassword, type GameCreds, getCreds, knownGames, saveCreds, suggestPassword } from './identity';
 import * as api from './net/api';
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
 import { connectGame, pushSession, setGmPassword, type SyncStatus } from './sync';
-import type { Feature, GameState, HarborKind, LayoutId, RollEntry, Terrain } from './types';
+import type { Feature, GameKind, GameState, HarborKind, LayoutId, RollEntry, Terrain } from './types';
 import { type BoardView, type Mode, renderBoard } from './ui/board';
 import { renderClaim, renderHome, renderJoinPassword, renderLoading, renderWho } from './ui/home';
 import { copyText, fillQr, inviteLink, renderInvite } from './ui/invite';
@@ -66,6 +68,13 @@ import { renderEndGameConfirm, renderGameOver, suggestedWinner } from './ui/endG
 import { entryText, renderLedgerList, renderReplayBar } from './ui/ledger';
 import { parseRoll, renderRollEntry, renderRollPreview } from './ui/rollEntry';
 import { renderScoreboard } from './ui/scoreboard';
+import {
+  fitFor, newScrabbleUI, renderMovePanel, renderRecent, renderScrabbleBoard, renderScrabbleEnd, renderScrabbleScoreboard,
+  renderScrabbleStats,
+} from './ui/scrabble';
+import {
+  handleScrabbleAction, handleScrabbleChange, handleScrabbleInput, handleScrabbleKey, type ScrabbleContext,
+} from './ui/scrabbleActions';
 import { renderStats } from './ui/stats';
 import { DEFAULT_NAMES, escapeHtml, PLAYER_COLORS } from './ui/theme';
 
@@ -93,6 +102,7 @@ const app = {
 
 let session: Session | null = null;
 const setup = {
+  game: 'catan' as GameKind,
   layout: 'base' as LayoutId,
   count: 4,
   names: [...DEFAULT_NAMES],
@@ -121,10 +131,12 @@ const ui: UIState = {
   ledgerFilter: 'all',
   rotation: loadRotation(),
   tilt: normalizeTilt(Number(local.get('tilt-deg'))),
+  sbRotation: normalizeDegrees(Number(local.get('sb-rotation'))),
   dim: local.get('view3d') === '3d' ? '3d' : '2d',
   entryFields: (local.get('entry-fields') as EntryFields | null) ?? 'both',
   focus: null,
   entryStatus: null,
+  scrabble: newScrabbleUI(),
 };
 const sync: { status: SyncStatus; clients: number } = { status: 'local', clients: 1 };
 
@@ -200,6 +212,96 @@ function sync3d(state: GameState, view: { mode: Mode; highlightRoll: number | nu
   }
   board3d.mount(slot);
   board3d.update(state, { mode: view.mode === 'map' ? 'view' : view.mode, highlightRoll: view.highlightRoll, myBest: view.myBest, rotation: ui.rotation });
+}
+
+// ── Scrabble: 3D board and turning the flat one ─────────────────────────────
+
+type Scrabble3DInstance = import('./three/scrabble3d').Scrabble3D;
+let scrabble3d: Scrabble3DInstance | null = null;
+let scrabble3dLoading: Promise<void> | null = null;
+
+function loadScrabbleCamera() {
+  try {
+    return JSON.parse(local.get('camera3d-scrabble') ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+function ensureScrabble3d(): Promise<void> {
+  scrabble3dLoading ??= import('./three/scrabble3d')
+    .then((mod) => {
+      scrabble3d = new mod.Scrabble3D({
+        onPick: (pick) => runAction(pick),
+        onCamera: (camera) => local.set('camera3d-scrabble', JSON.stringify(camera)),
+        savedCamera: loadScrabbleCamera(),
+      });
+      (window as unknown as { __scrabble3d?: Scrabble3DInstance }).__scrabble3d = scrabble3d; // handy for tests
+      render();
+    })
+    .catch(() => {
+      scrabble3dLoading = null;
+      ui.dim = '2d';
+      ui.notice = 'Couldn’t load the 3D board. Reload the page to try again.';
+      render();
+    });
+  return scrabble3dLoading;
+}
+
+/** After a render: put the 3D Scrabble board into the page's slot and show this game. */
+function syncScrabble3d(state: GameState, editable: boolean) {
+  const slot = root.querySelector<HTMLElement>('.board3d-slot');
+  if (!slot) return;
+  if (!scrabble3d) {
+    slot.innerHTML = '<p class="board3d-loading">Loading 3D…</p>';
+    void ensureScrabble3d();
+    return;
+  }
+  scrabble3d.mount(slot);
+  scrabble3d.update(state, { editable, ui: editable ? ui.scrabble ?? null : null, rotation: ui.sbRotation ?? 0 });
+}
+
+/** Redraw the 3D board for what's on screen now (live game, or the replayed point in the Ledger tab). */
+function redraw3dScrabble() {
+  if (!session || !isScrabble(session.state) || ui.dim !== '3d' || !glOk) return;
+  if (ui.view === 'ledger') syncScrabble3d(ledgerShown(session.state).shown, false);
+  else syncScrabble3d(session.state, canEdit() && !gameEnded(session.state));
+}
+
+function setSbRotation(degrees: number) {
+  ui.sbRotation = normalizeDegrees(degrees);
+  local.set('sb-rotation', String(ui.sbRotation));
+}
+
+/** Turn the flat Scrabble board on this device, animating from where it was. */
+function applySbRotation() {
+  const rot = ui.sbRotation ?? 0;
+  const svg = root.querySelector<SVGElement>('.sb-board');
+  svg?.style.setProperty('--sb-rot', `${rot}deg`);
+  svg?.style.setProperty('--sb-fit', fitFor(rot).toFixed(4));
+  const input = root.querySelector<HTMLInputElement>('#sb-rotation-input');
+  if (input) input.value = String(rot);
+}
+
+/** 2D/3D switch plus turning controls over the Scrabble board (per device, like the hex board's). */
+function scrabbleTools(show3d: boolean): string {
+  const dims = `
+      <div class="dim-switch" role="group" aria-label="Board view">
+        <button class="${ui.dim === '2d' ? 'on' : ''}" data-action="dim" data-dim="2d" aria-pressed="${ui.dim === '2d'}">2D</button>
+        <button class="${ui.dim === '3d' ? 'on' : ''}" data-action="dim" data-dim="3d" aria-pressed="${ui.dim === '3d'}" ${glOk ? '' : 'disabled title="This browser can\'t draw 3D"'}>3D</button>
+      </div>`;
+  if (show3d) {
+    return `<div class="board-tools">${dims}<button class="reset-3d" data-action="reset-3d" title="Back to the starting view">Reset view</button><span class="tools-hint">Drag to turn · pinch or scroll to zoom</span></div>`;
+  }
+  return `<div class="board-tools">${dims}
+      <div class="tools-row">
+        <button data-action="sb-rotate" data-dir="-1" aria-label="Turn the board 90° anticlockwise" title="Turn 90° anticlockwise">↺</button>
+        <label class="angle" title="Turn the board to face you: type an angle and press Enter">
+          <input id="sb-rotation-input" type="number" inputmode="decimal" step="1" value="${ui.sbRotation ?? 0}" aria-label="Board rotation in degrees"/><span>°</span>
+        </label>
+        <button data-action="sb-rotate" data-dir="1" aria-label="Turn the board 90° clockwise" title="Turn 90° clockwise">↻</button>
+      </div>
+    </div>`;
 }
 
 function setTilt(degrees: number) {
@@ -323,11 +425,12 @@ function persist() {
 
 function describeShort(s: Session | null): string {
   if (!s) return 'not set up yet';
-  return `${s.state.players.length} players · ${s.state.hexes.length} hexes`;
+  return `${gameName(s.state)} · ${s.state.players.length} players${isScrabble(s.state) ? '' : ` · ${s.state.hexes.length} hexes`}`;
 }
 
 function describe(s: Session): string {
   const st = s.state;
+  if (isScrabble(st)) return `${st.players.length} players, Scrabble, ${scrabbleTurns(st).length} turns`;
   const b = Object.keys(st.buildings).length;
   return `${st.players.length} players, ${st.hexes.length}-hex board, ${b} ${b === 1 ? 'building' : 'buildings'}, ${st.rollLog.length} ${st.rollLog.length === 1 ? 'roll' : 'rolls'}`;
 }
@@ -515,6 +618,7 @@ async function connect() {
 // ── Render ──────────────────────────────────────────────────────────────────
 
 function render() {
+  document.title = app.screen === 'game' && session ? `${gameName(session.state)} · Game Ledger` : 'Game Ledger';
   switch (app.screen) {
     case 'loading':
       root.innerHTML = renderLoading();
@@ -566,6 +670,7 @@ function renderGame() {
       syncStatus: renderSyncStatus(sync.status, sync.clients),
       view: ui.view,
       canEnd: !!session && gameStarted(session.state) && !gameEnded(session.state),
+      gameName: session ? gameName(session.state) : undefined,
     })}
     ${ui.backup && app.isGM ? renderBackupBanner(ui.backup) : ''}`;
 
@@ -574,6 +679,7 @@ function renderGame() {
     return;
   }
   const state = session.state;
+  if (isScrabble(state)) return renderScrabbleGame(header, state);
   if (ui.view === 'stats') {
     root.innerHTML = header + renderStats(state, me);
     return;
@@ -636,6 +742,46 @@ function renderGame() {
     input?.select();
     ui.focus = null;
   }
+}
+
+/** The Scrabble table: board, the game master's move panel, scores. Stats and Ledger share the generic tabs. */
+function renderScrabbleGame(header: string, state: GameState) {
+  const me = app.me;
+  if (ui.view === 'stats') {
+    root.innerHTML = header + renderScrabbleStats(state, me);
+    return;
+  }
+  if (ui.view === 'ledger') {
+    root.innerHTML = header + renderLedgerView(state, me);
+    redraw3dScrabble();
+    return;
+  }
+  const ended = gameEnded(state);
+  const edit = canEdit() && !ended;
+  const sbUi = (ui.scrabble ??= newScrabbleUI());
+  const show3d = ui.dim === '3d' && glOk;
+  const turn = state.players[scrabbleTurn(state)];
+  root.innerHTML = `
+    ${header}
+    <main class="table scrabble">
+      <div class="col-board">
+        <div class="board-wrap sb-wrap">
+          ${scrabbleTools(show3d)}
+          ${show3d ? '<div class="board3d-slot"></div>' : renderScrabbleBoard(state, { editable: edit, ui: edit ? sbUi : null, rotation: ui.sbRotation })}
+        </div>
+        ${edit || ended ? '' : `<p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong> ` : ''}${escapeHtml(turn?.name ?? 'Someone')} is up. Only the game master enters words.</p>`}
+      </div>
+      <div class="col-side">
+        ${ended ? renderGameOver(state, canEdit()) : ''}
+        ${edit ? renderMovePanel(state, sbUi) : ''}
+        ${renderScrabbleScoreboard(state, me)}
+        ${renderRecent(state)}
+      </div>
+    </main>
+    ${ui.showInvite && app.isGM && app.gameId && app.creds ? renderInvite(currentInviteLink(), app.gameId, app.creds.password, !app.lanUrl && isLocalhost()) : ''}
+    ${edit && sbUi.end ? renderScrabbleEnd(state, sbUi.end) : ''}`;
+  if (ui.showInvite) void fillQr(currentInviteLink());
+  if (show3d) syncScrabble3d(state, edit);
 }
 
 function viewerNote(myBest: number[]): string {
@@ -817,6 +963,7 @@ function renderLedgerBoard(): string {
 
 function renderLedgerView(live: GameState, me: number | null): string {
   const { ledger, shown, entry } = ledgerShown(live);
+  const word = isScrabble(live);
   const replayBar = canReplay()
     ? renderReplayBar({
       index: replay.index,
@@ -831,14 +978,16 @@ function renderLedgerView(live: GameState, me: number | null): string {
   return `
     <main class="table ledger-view">
       <div class="col-board">
-        <div class="board-wrap">
-          ${ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderLedgerBoard()}
-          ${boardTools(ui.dim === '3d' && glOk)}
+        <div class="board-wrap${word ? ' sb-wrap' : ''}">
+          ${word ? scrabbleTools(ui.dim === '3d' && glOk) : ''}
+          ${word ? (ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderScrabbleBoard(shown, { editable: false, rotation: ui.sbRotation }))
+            : ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderLedgerBoard()}
+          ${word ? '' : boardTools(ui.dim === '3d' && glOk)}
         </div>
         ${replayBar}
       </div>
       <div class="col-side">
-        ${renderScoreboard(shown, { isGM: false, me })}
+        ${word ? renderScrabbleScoreboard(shown, me) : renderScoreboard(shown, { isGM: false, me })}
         ${renderLedgerList(live, { filter: ui.ledgerFilter, current: replay.index, canReplay: canReplay() })}
       </div>
     </main>`;
@@ -864,7 +1013,7 @@ function doRoll(roll: number) {
 // ── Forms ───────────────────────────────────────────────────────────────────
 
 function setupExtras() {
-  return { features: setup.features, map: setup.map, separateRed: ui.separateRed };
+  return { features: setup.features, map: setup.map, separateRed: ui.separateRed, game: setup.game };
 }
 
 function setSeparateRed(on: boolean) {
@@ -884,6 +1033,8 @@ function dealNewMap(state: GameState): GameState {
 
 function readSetupForm(form: HTMLFormElement) {
   const data = new FormData(form);
+  const game = data.get('game');
+  if (game === 'catan' || game === 'scrabble') setup.game = game;
   setup.layout = (data.get('layout') as LayoutId) ?? setup.layout;
   const def = LAYOUTS[setup.layout];
   const count = Number(data.get('count') ?? setup.count);
@@ -911,7 +1062,9 @@ function readSetupForm(form: HTMLFormElement) {
       setSeparateRed(data.has('separateRed'));
     } else setup.map = { ...setup.map, random };
   }
-  setup.count = Math.min(Math.max(count, def.minPlayers), def.maxPlayers);
+  setup.count = setup.game === 'scrabble'
+    ? Math.min(Math.max(count, 2), MAX_SCRABBLE_PLAYERS)
+    : Math.min(Math.max(count, def.minPlayers), def.maxPlayers);
 }
 
 function readPasswords(form: HTMLFormElement): { password: string; gmPassword: string } | string {
@@ -946,10 +1099,12 @@ async function onSubmit(form: HTMLFormElement) {
         name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
         color: setup.colors[i],
       }));
-      const created = addEntries(newGame(setup.layout, players, setup.features), [
-        { kind: 'created', text: `New game for ${players.length} players on the ${setup.layout === 'base' ? 'standard' : '5–6 player'} board` },
-      ]);
-      const fresh: Session = { state: withLedger(created, dealNewMap(created)), history: [], future: [] };
+      const created = setup.game === 'scrabble'
+        ? addEntries(newScrabbleGame(players), [{ kind: 'created', text: `Scrabble game started for ${players.length} players` }])
+        : addEntries(newGame(setup.layout, players, setup.features), [
+          { kind: 'created', text: `New Catan game for ${players.length} players on the ${setup.layout === 'base' ? 'standard' : '5–6 player'} board` },
+        ]);
+      const fresh: Session = { state: setup.game === 'scrabble' ? created : withLedger(created, dealNewMap(created)), history: [], future: [] };
 
       if (!app.online) {
         session = fresh;
@@ -976,8 +1131,8 @@ async function onSubmit(form: HTMLFormElement) {
         }
         return;
       }
-      Object.assign(ui, { mode: editModeFor(session!.state), result: null, selectedPlayer: 0, notice: null, pendingRoll: null });
-      if (ui.mode === 'map') selectHex(nextIncompleteHex(session!.state, -1));
+      Object.assign(ui, { mode: editModeFor(session!.state), result: null, selectedPlayer: 0, notice: null, pendingRoll: null, scrabble: newScrabbleUI() });
+      if (ui.mode === 'map' && !isScrabble(session!.state)) selectHex(nextIncompleteHex(session!.state, -1));
       app.screen = 'game';
       return render();
     }
@@ -1043,11 +1198,18 @@ root.addEventListener('submit', (e) => {
 
 root.addEventListener('change', (e) => {
   const el = e.target as HTMLElement;
+  if (handleScrabbleChange(el, scrabbleCtx)) return;
   if (el.id === 'rotation-input' && session) {
     const input = el as HTMLInputElement;
     const value = Number(input.value);
     if (input.value.trim() !== '' && Number.isFinite(value) && setRotation(value)) redrawBoard();
     else input.value = String(ui.rotation); // e.g. 400 when already at 40°
+    return;
+  }
+  if (el.id === 'sb-rotation-input') {
+    const input = el as HTMLInputElement;
+    if (input.value.trim() !== '' && Number.isFinite(Number(input.value))) setSbRotation(Number(input.value));
+    applySbRotation();
     return;
   }
   if (el.dataset.change === 'setup') {
@@ -1114,6 +1276,7 @@ root.addEventListener('dblclick', (e) => {
 
 root.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
+  if (handleScrabbleInput(el, scrabbleCtx)) return;
   if (el.id === 'tilt-input') {
     setTilt(Number(el.value));
     const out = root.querySelector('#tilt-value');
@@ -1166,6 +1329,7 @@ function stepHex(state: GameState, from: number, dir: 1 | -1): number {
 
 root.addEventListener('keydown', (e) => {
   const el = e.target as HTMLElement;
+  if (handleScrabbleKey(e, scrabbleCtx)) return;
   if (el.id === 'roll-entry' && session) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -1293,6 +1457,15 @@ root.addEventListener('click', (e) => {
 
 type ActionData = { [key: string]: string | undefined };
 
+const scrabbleCtx: ScrabbleContext = {
+  root,
+  ui,
+  state: () => session?.state ?? null,
+  update: (next) => update(next),
+  render: () => render(),
+  redraw3d: () => redraw3dScrabble(),
+};
+
 /** Everything a tap can do, keyed by data-action. The 3D board calls this too. */
 function runAction(d: ActionData) {
 
@@ -1339,7 +1512,7 @@ function runAction(d: ActionData) {
       window.scrollTo({ top: 0 });
       return render();
     case 'ledger-filter':
-      ui.ledgerFilter = d.filter === 'all' || d.filter === 'rolls' ? d.filter : Number(d.filter);
+      ui.ledgerFilter = d.filter === 'all' || d.filter === 'rolls' || d.filter === 'plays' ? d.filter : Number(d.filter);
       return render();
     case 'ledger-jump':
       return void showReplayAt(Number(d.index));
@@ -1358,6 +1531,9 @@ function runAction(d: ActionData) {
     }
     case 'replay-rewind':
       return void rewindToReplay();
+    case 'sb-rotate':
+      setSbRotation((ui.sbRotation ?? 0) + (Number(d.dir) === -1 ? -90 : 90));
+      return applySbRotation();
     case 'rotate':
       setRotation(ui.rotation + (Number(d.dir) === -1 ? -ROTATE_STEP : ROTATE_STEP));
       return redrawBoard();
@@ -1367,7 +1543,8 @@ function runAction(d: ActionData) {
       return render();
     case 'reset-3d':
       local.remove('camera3d');
-      board3d?.resetView(ui.rotation);
+      if (session && isScrabble(session.state)) scrabble3d?.resetView(ui.sbRotation ?? 0);
+      else board3d?.resetView(ui.rotation);
       return;
   }
 
@@ -1376,10 +1553,15 @@ function runAction(d: ActionData) {
   ui.notice = null;
   // Once the game has ended only undo/redo (to reopen it) and starting afresh still work.
   if (gameEnded(state) && !['undo', 'redo', 'new-game', 'open-invite'].includes(d.action ?? '')) return;
+  if (d.action?.startsWith('sb-')) {
+    handleScrabbleAction(d, scrabbleCtx);
+    return;
+  }
 
   switch (d.action) {
     case 'open-end-game':
       if (!gameStarted(state)) break;
+      if (isScrabble(state)) return void handleScrabbleAction({ action: 'sb-open-end' }, scrabbleCtx);
       ui.endGame = { winner: suggestedWinner(state) };
       ui.pendingRoll = null;
       break;
@@ -1406,6 +1588,7 @@ function runAction(d: ActionData) {
       break;
 
     case 'new-game':
+      setup.game = state.game ?? 'catan';
       setup.layout = state.layout;
       setup.count = state.players.length;
       state.players.forEach((p, i) => { setup.names[i] = p.name; setup.colors[i] = p.color; });

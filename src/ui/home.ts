@@ -11,7 +11,7 @@ function errorLine(error: string | null | undefined): string {
 }
 
 export function renderLoading(): string {
-  return card(`<p class="eyebrow">In-person game ledger</p><h1>Hex Ledger</h1><p class="lede">Connecting…</p>`);
+  return card(`<p class="eyebrow">In-person game ledger</p><h1>Game Ledger</h1><p class="lede">Connecting…</p>`);
 }
 
 export function renderHome(known: { id: string; creds: GameCreds }[], error: string | null): string {
@@ -29,8 +29,8 @@ export function renderHome(known: { id: string; creds: GameCreds }[], error: str
     : '';
   return card(`
     <p class="eyebrow">In-person game ledger</p>
-    <h1>Hex Ledger</h1>
-    <p class="lede">Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.</p>
+    <h1>Game Ledger</h1>
+    <p class="lede">Play on your real board with your own dice, cards and tiles. Game Ledger writes the game down and keeps the score, so nothing at the table gets missed or miscounted. Pick Catan or Scrabble when you start.</p>
     ${errorLine(error)}
     <section class="home-section">
       <button class="btn primary big" data-action="go-create">Start a new game →</button>

@@ -2,25 +2,50 @@
  * The only file that knows about SQLite. Node ships `node:sqlite`, so the server needs no
  * database service and no database package: games live in one file on the host computer.
  *
- * Where: `$HEX_LEDGER_DATA_DIR`, else `~/.hex-ledger/`. The file holds password hashes, so the
- * folder is created private to the current user.
+ * Where: `$GAME_LEDGER_DATA_DIR`, else `~/.game-ledger/`. The file holds password hashes, so the
+ * folder is created private to the current user. Earlier versions used `~/.hex-ledger/` and
+ * `hex-ledger.db` (and `$HEX_LEDGER_DATA_DIR`); those are still understood and moved into place.
  */
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, renameSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const DB_FILE = 'hex-ledger.db';
+export const DB_FILE = 'game-ledger.db';
+const OLD_DB_FILE = 'hex-ledger.db';
+const FOLDER = '.game-ledger';
+const OLD_FOLDER = '.hex-ledger';
 
 /** Most boards one history request may ask for. */
 export const HISTORY_BATCH = 60;
 
-export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
-  const set = env.HEX_LEDGER_DATA_DIR?.trim();
-  if (!set) return path.join(homedir(), '.hex-ledger');
-  if (set === '~') return homedir();
-  if (set.startsWith('~/')) return path.join(homedir(), set.slice(2));
+export function dataDir(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  const set = (env.GAME_LEDGER_DATA_DIR ?? env.HEX_LEDGER_DATA_DIR)?.trim();
+  if (!set) return path.join(home, FOLDER);
+  if (set === '~') return home;
+  if (set.startsWith('~/')) return path.join(home, set.slice(2));
   return path.resolve(set);
+}
+
+/**
+ * Bring an install from before the rename along: the default folder `~/.hex-ledger` becomes
+ * `~/.game-ledger`, and `hex-ledger.db` (with its -wal and -shm files, kept together) becomes
+ * `game-ledger.db`. Nothing is copied or deleted, only renamed, and only when the new name is free.
+ */
+export function migrateOldData(dir: string, home: string = homedir(), log: (msg: string) => void = console.log) {
+  const oldFolder = path.join(home, OLD_FOLDER);
+  if (dir === path.join(home, FOLDER) && !existsSync(dir) && existsSync(oldFolder)) {
+    renameSync(oldFolder, dir);
+    log(`Moved ${oldFolder} to ${dir}`);
+  }
+  const oldDb = path.join(dir, OLD_DB_FILE);
+  const newDb = path.join(dir, DB_FILE);
+  if (existsSync(oldDb) && !existsSync(newDb)) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      if (existsSync(oldDb + suffix)) renameSync(oldDb + suffix, newDb + suffix);
+    }
+    log(`Renamed ${OLD_DB_FILE} to ${DB_FILE}`);
+  }
 }
 
 export interface GameRow {
@@ -54,7 +79,8 @@ function historyCopy(session: unknown): { state: string; last: string | null } |
   return { state: JSON.stringify(rest), last: typeof lastId === 'string' ? lastId : null };
 }
 
-export function openDb(dir: string = dataDir()): Store {
+export function openDb(dir: string = dataDir(), home: string = homedir()): Store {
+  migrateOldData(dir, home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, DB_FILE);
   const fresh = !existsSync(file);

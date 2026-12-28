@@ -8,6 +8,7 @@ import type { GameState, HarborKind, Hand, LedgerEntry, Terrain } from '../types
 import { RESOURCES } from '../types';
 import { gameStarted } from './actions';
 import { pointsFor } from './points';
+import { describeScrabble } from './scrabble/ledger';
 
 export const MAX_LEDGER = 5000;
 
@@ -46,9 +47,10 @@ function roadName(state: GameState, key: string): string {
 
 /** What changed between two versions of the game, as ledger entries (without ids/times). */
 export function describeChange(prev: GameState, next: GameState): Draft[] {
+  if (next.game === 'scrabble') return describeScrabble(prev, next);
   const out: Draft[] = [];
 
-  if (!gameStarted(prev) && gameStarted(next)) out.push({ kind: 'start', text: 'Game started' });
+  if (!gameStarted(prev) && gameStarted(next)) out.push({ kind: 'start', text: 'Catan game started' });
 
   // Map: one entry per hex for small edits, a summary for shuffles.
   const changed = next.hexes.filter((h, i) => h.terrain !== prev.hexes[i]?.terrain || h.number !== prev.hexes[i]?.number);

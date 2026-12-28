@@ -1,5 +1,5 @@
 /**
- * Sync server for Hex Ledger.
+ * Sync server for Game Ledger.
  *
  * Holds any number of games in a SQLite file (see server/db.ts). Each game has a join password (players can
  * watch) and a game-master password (only the GM can change the game). Every change
@@ -283,6 +283,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Hex Ledger sync server on http://${HOST}:${PORT}${STATIC_DIR ? ` (serving ${STATIC_DIR})` : ''}`);
+  console.log(`Game Ledger sync server on http://${HOST}:${PORT}${STATIC_DIR ? ` (serving ${STATIC_DIR})` : ''}`);
   console.log(`Games are stored in ${store.file}`);
 });

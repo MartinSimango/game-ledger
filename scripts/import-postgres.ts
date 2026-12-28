@@ -4,7 +4,7 @@
  *   npm run import:postgres -- postgres://settlers:settlers@127.0.0.1:5434/settlers
  *
  * Only reads from Postgres. Refuses to write into a database that already has games, so it can't
- * clobber anything. Writes to $HEX_LEDGER_DATA_DIR (default ~/.hex-ledger). Stop the server first.
+ * clobber anything. Writes to $GAME_LEDGER_DATA_DIR (default ~/.game-ledger). Stop the server first.
  */
 import { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
@@ -20,7 +20,7 @@ const store = openDb();
 const db = new DatabaseSync(store.file);
 const existing = (db.prepare('SELECT count(*) AS n FROM games').get() as { n: number }).n;
 if (existing > 0) {
-  console.error(`${store.file} already has ${existing} game(s). Pick an empty folder with HEX_LEDGER_DATA_DIR.`);
+  console.error(`${store.file} already has ${existing} game(s). Pick an empty folder with GAME_LEDGER_DATA_DIR.`);
   process.exit(1);
 }
 

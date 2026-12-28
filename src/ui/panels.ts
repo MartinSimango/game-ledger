@@ -4,13 +4,19 @@ import { buildBoard } from '../board/geometry';
 import { handTotal, type ProductionResult } from '../engine/production';
 import { featureOn, gameStarted, mapComplete, mapLocked } from '../engine/actions';
 import { HARBOR_COUNTS, HARBOR_KINDS } from '../engine/harbors';
-import { RESOURCES, TERRAINS, type Feature, type GameState, type Hand, type HarborKind, type LayoutId } from '../types';
+import { RESOURCES, TERRAINS, type Feature, type GameKind, type GameState, type Hand, type HarborKind, type LayoutId } from '../types';
+import { GAME_NAMES } from '../games';
 import { harborLabel, type Mode } from './board';
 import type { LedgerFilter } from './ledger';
+import type { ScrabbleUI } from './scrabble';
 import { passwordFields } from './home';
 import { DEFAULT_NAMES, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
 
 export interface UIState {
+  /** Scrabble board rotation on this device (degrees). */
+  sbRotation?: number;
+  /** Scrabble: the word being typed and the end-of-game box. */
+  scrabble?: ScrabbleUI;
   mode: Mode;
   /** Mode to return to after moving the robber on a 7. */
   prevMode: Mode;
@@ -69,6 +75,8 @@ export interface SetupOptions {
   /** How the new game's map starts. */
   map?: MapStart;
   separateRed?: boolean;
+  /** Which game is being set up (missing = the hex-tile game). */
+  game?: GameKind;
 }
 
 export interface MapStart {
@@ -78,24 +86,42 @@ export interface MapStart {
   harbors: boolean;
 }
 
+export const SCRABBLE_PLAYERS = { min: 2, max: 4 };
+
+function gamePicker(game: GameKind): string {
+  const tile = (id: GameKind, icon: string, name: string, blurb: string) => `
+    <label class="radio-tile game-tile ${id === game ? 'on' : ''}">
+      <input type="radio" name="game" value="${id}" ${id === game ? 'checked' : ''} data-change="setup"/>
+      <span class="game-icon" aria-hidden="true">${icon}</span>
+      <b>${name}</b>
+      <small>${blurb}</small>
+    </label>`;
+  return `
+        <fieldset class="game-pick">
+          <legend>Game</legend>
+          <div class="game-tiles">
+            ${tile('catan', '⬢', GAME_NAMES.catan, 'Hex-tile settling: rolls, builds, roads, harbors')}
+            ${tile('scrabble', '🔤', GAME_NAMES.scrabble, 'Words on the board, scored for you')}
+          </div>
+        </fieldset>`;
+}
+
 export function renderSetup(layout: LayoutId, count: number, names: string[], colors: string[], opts: SetupOptions = {}): string {
+  const game: GameKind = opts.game ?? 'catan';
+  const scrabble = game === 'scrabble';
   const def = LAYOUTS[layout];
-  const rows = Array.from({ length: count }, (_, i) => `
+  const [minPlayers, maxPlayers] = scrabble ? [SCRABBLE_PLAYERS.min, SCRABBLE_PLAYERS.max] : [def.minPlayers, def.maxPlayers];
+  const shown = Math.min(Math.max(count, minPlayers), maxPlayers);
+  const rows = Array.from({ length: shown }, (_, i) => `
     <label class="player-row" style="--i:${i}">
       <input type="color" name="color${i}" value="${colors[i] ?? PLAYER_COLORS[i]}" aria-label="Player ${i + 1} colour"/>
       <input type="text" name="name${i}" value="${escapeHtml(names[i] ?? DEFAULT_NAMES[i])}" maxlength="16" aria-label="Player ${i + 1} name"/>
     </label>`).join('');
 
-  const countOpts = Array.from({ length: def.maxPlayers - def.minPlayers + 1 }, (_, k) => def.minPlayers + k)
-    .map((n) => `<option value="${n}" ${n === count ? 'selected' : ''}>${n} players</option>`).join('');
+  const countOpts = Array.from({ length: maxPlayers - minPlayers + 1 }, (_, k) => minPlayers + k)
+    .map((n) => `<option value="${n}" ${n === shown ? 'selected' : ''}>${n} players</option>`).join('');
 
-  return `
-  <main class="setup">
-    <div class="setup-card">
-      <p class="eyebrow">In-person game ledger</p>
-      <h1>Hex Ledger</h1>
-      <p class="lede">Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.</p>
-      <form id="setup-form">
+  const catanOnly = `
         <fieldset class="layout-pick">
           <legend>Board</legend>
           ${(Object.keys(LAYOUTS) as LayoutId[]).map((id) => `
@@ -104,26 +130,40 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
               <span class="mini-board">${miniBoard(LAYOUTS[id].rows)}</span>
               <span>${LAYOUTS[id].label}</span>
             </label>`).join('')}
-        </fieldset>
-        <fieldset>
-          <legend>Players</legend>
-          <select name="count" data-change="setup">${countOpts}</select>
-          <div class="player-rows">${rows}</div>
-        </fieldset>
+        </fieldset>`;
+  const alsoTrack = `
         <fieldset>
           <legend>Also track</legend>
           <div class="feature-picks">
             <label class="check-tile"><input type="checkbox" name="roads" data-change="setup" ${opts.features?.roads !== false ? 'checked' : ''}/> 🛣️ Roads <span>longest road counted for you</span></label>
             <label class="check-tile"><input type="checkbox" name="harbors" data-change="setup" ${opts.features?.harbors !== false ? 'checked' : ''}/> ⚓ Harbors <span>see who can trade where</span></label>
           </div>
+        </fieldset>`;
+
+  return `
+  <main class="setup">
+    <div class="setup-card">
+      <p class="eyebrow">In-person game ledger</p>
+      <h1>Game Ledger</h1>
+      <p class="lede">${scrabble
+        ? 'Play on your real board with your own tiles. Every word is written down and scored for you, so nobody argues about the total.'
+        : 'Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.'}</p>
+      <form id="setup-form">
+        ${gamePicker(game)}
+        ${scrabble ? '' : catanOnly}
+        <fieldset>
+          <legend>Players</legend>
+          <select name="count" data-change="setup">${countOpts}</select>
+          <div class="player-rows">${rows}</div>
         </fieldset>
-        ${renderMapStart(opts)}
+        ${scrabble ? '' : alsoTrack}
+        ${scrabble ? '' : renderMapStart(opts)}
         ${opts.joinPassword !== undefined ? `<fieldset><legend>Passwords</legend><div class="stack">${passwordFields(opts.joinPassword)}</div></fieldset>` : ''}
         ${opts.error ? `<p class="form-error" role="alert">${escapeHtml(opts.error)}</p>` : ''}
-        <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : 'Lay out the board →'}</button>
+        <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : scrabble ? 'Start the game →' : 'Lay out the board →'}</button>
         ${opts.restart ? '<p class="hint-dark">Same game code and passwords, so everyone stays connected.</p><button type="button" class="btn ghost-dark" data-action="cancel-restart">Cancel</button>' : ''}
       </form>
-      <p class="fineprint">Unofficial fan tool for CATAN-style games. Not affiliated with CATAN GmbH. <a href="https://github.com/MartinSimango/hex-ledger" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
+      <p class="fineprint">Unofficial fan tool for games like CATAN and Scrabble. Not affiliated with CATAN GmbH, Hasbro or Mattel. <a href="https://github.com/MartinSimango/game-ledger" target="_blank" rel="noopener">Source on GitHub</a> · MIT</p>
     </div>
   </main>`;
 }
@@ -190,6 +230,8 @@ export interface HeaderOptions {
   view: 'table' | 'stats' | 'ledger';
   /** Game master: the game is running, so it can be ended. */
   canEnd?: boolean;
+  /** Which game is being played, shown next to the app name. */
+  gameName?: string;
 }
 
 export function renderHeader(o: HeaderOptions): string {
@@ -201,7 +243,8 @@ export function renderHeader(o: HeaderOptions): string {
     : '';
   return `
   <header class="topbar">
-    <h1><a href="./" class="home-link" title="All games">Hex Ledger</a></h1>
+    <h1><a href="./" class="home-link" title="All games">Game Ledger</a></h1>
+    ${o.gameName ? `<span class="game-chip" title="The game being played">${escapeHtml(o.gameName)}</span>` : ''}
     ${o.syncStatus}
     <nav class="views" role="tablist" aria-label="Screen">
       <button class="${o.view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${o.view === 'table'}">Table</button>
@@ -348,7 +391,7 @@ export function renderStartCard(state: GameState): string {
   const expected = Object.values(HARBOR_COUNTS[state.layout]).reduce((a, b) => a + b, 0);
   return `
   <section class="panel start-card">
-    <h2>Setting up the board</h2>
+    <h2>Setting up the ${GAME_NAMES.catan} board</h2>
     <ul class="checklist">
       <li class="${ready ? 'ok' : ''}">${ready ? '✓' : '○'} Hexes <b>${done} / ${state.hexes.length}</b> set</li>
       ${harbors ? `<li class="${placed >= expected ? 'ok' : ''}">${placed >= expected ? '✓' : '○'} Harbors <b>${placed} / ${expected}</b> placed <span class="muted">(optional)</span></li>` : ''}

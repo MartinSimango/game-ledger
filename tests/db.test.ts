@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,15 +22,66 @@ afterEach(() => {
 const session = (rolls: number, ledger: { id: string }[] = []) => ({ state: { rolls, ledger, hexes: [] }, history: [] });
 
 describe('data folder', () => {
-  it('defaults to ~/.hex-ledger and can be overridden', () => {
-    expect(dataDir({})).toBe(path.join(homedir(), '.hex-ledger'));
-    expect(dataDir({ HEX_LEDGER_DATA_DIR: '~/games' })).toBe(path.join(homedir(), 'games'));
-    expect(dataDir({ HEX_LEDGER_DATA_DIR: '/var/hex' })).toBe('/var/hex');
+  it('defaults to ~/.game-ledger and can be overridden', () => {
+    expect(dataDir({})).toBe(path.join(homedir(), '.game-ledger'));
+    expect(dataDir({ GAME_LEDGER_DATA_DIR: '~/games' })).toBe(path.join(homedir(), 'games'));
+    expect(dataDir({ GAME_LEDGER_DATA_DIR: '/var/hex' })).toBe('/var/hex');
+  });
+  it('still understands the old HEX_LEDGER_DATA_DIR, and the new name wins', () => {
+    expect(dataDir({ HEX_LEDGER_DATA_DIR: '/old' })).toBe('/old');
+    expect(dataDir({ HEX_LEDGER_DATA_DIR: '/old', GAME_LEDGER_DATA_DIR: '/new' })).toBe('/new');
   });
   it('creates a private folder and file', () => {
     const { dir, s } = open();
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(s.file).mode & 0o777).toBe(0o600);
+    expect(path.basename(s.file)).toBe('game-ledger.db');
+  });
+});
+
+describe('moving an install from before the rename', () => {
+  /** A home folder with an old ~/.hex-ledger holding one saved game, as the old server left it. */
+  function oldInstall() {
+    const home = mkdtempSync(path.join(tmpdir(), 'hexledger-home-'));
+    dirs.push(path.join(home, 'x')); // cleaned up through its parent
+    const old = path.join(home, '.hex-ledger');
+    const s = openDb(old, home);
+    s.createGame('abc', session(3), 'p', 'g');
+    s.saveGame('abc', 1, session(4));
+    s.close();
+    for (const suffix of ['', '-wal', '-shm']) {
+      if (existsSync(path.join(old, `game-ledger.db${suffix}`))) renameSync(path.join(old, `game-ledger.db${suffix}`), path.join(old, `hex-ledger.db${suffix}`));
+    }
+    return { home, old };
+  }
+
+  it('renames the default folder and the database file, keeping every game and its history', () => {
+    const { home, old } = oldInstall();
+    const dir = path.join(home, '.game-ledger');
+    const s = openDb(dir, home);
+    stores.push(s);
+    expect(existsSync(old)).toBe(false);
+    expect(path.basename(s.file)).toBe('game-ledger.db');
+    expect(s.getGame('abc')).toMatchObject({ version: 2, data: session(4) });
+    expect(s.historyVersions('abc').map((v) => v.v)).toEqual([1, 2]);
+  });
+
+  it('renames the database file inside a folder chosen by the environment, but not the folder', () => {
+    const { home, old } = oldInstall();
+    const s = openDb(old, home);
+    stores.push(s);
+    expect(existsSync(old)).toBe(true);
+    expect(path.basename(s.file)).toBe('game-ledger.db');
+    expect(s.getGame('abc')).toMatchObject({ version: 2 });
+  });
+
+  it('leaves an old folder alone when the new one already exists', () => {
+    const { home, old } = oldInstall();
+    const dir = path.join(home, '.game-ledger');
+    mkdirSync(dir);
+    stores.push(openDb(dir, home));
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(path.join(old, 'hex-ledger.db'))).toBe(true);
   });
 });
 

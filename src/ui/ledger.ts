@@ -4,10 +4,11 @@ import { escapeHtml, resIcon, resLabel } from './theme';
 const ICON: Record<LedgerKind, string> = {
   created: '🆕', start: '🏁', map: '🗺️', harbor: '⚓', settlement: '🏠', city: '🏰', road: '🛣️',
   removed: '✖️', robber: '🦹', roll: '🎲', award: '🏆', option: '⚙️', rewind: '⏪', end: '👑',
+  play: '🔤', pass: '⏭️', exchange: '🔄', challenge: '⚖️', adjust: '➕', swap: '🔁',
 };
 
 /** Which entries to show: everything, only rolls, or what concerns one player. */
-export type LedgerFilter = 'all' | 'rolls' | number;
+export type LedgerFilter = 'all' | 'rolls' | 'plays' | number;
 
 const hasCards = (h?: Hand) => !!h && RESOURCES.some((r) => h[r] > 0);
 
@@ -51,6 +52,7 @@ function clock(at: number): string {
 export function matchesFilter(e: LedgerEntry, filter: LedgerFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'rolls') return e.kind === 'roll';
+  if (filter === 'plays') return e.kind === 'play' || e.kind === 'challenge';
   return e.player === filter || (e.kind === 'roll' && (hasCards(e.paid?.[filter]) || hasCards(e.blocked?.[filter])));
 }
 
@@ -75,7 +77,7 @@ export function renderLedgerList(state: GameState, opts: LedgerListOptions): str
   <section class="panel ledger">
     <h2>Ledger <small>${ledger.length} ${ledger.length === 1 ? 'entry' : 'entries'}</small></h2>
     <div class="ledger-filters" role="group" aria-label="Show">
-      ${chip('all', 'Everything')}${chip('rolls', 'Rolls')}${state.players.map((p, i) => chip(i, p.name, p.color)).join('')}
+      ${chip('all', 'Everything')}${state.game === 'scrabble' ? chip('plays', 'Plays') : chip('rolls', 'Rolls')}${state.players.map((p, i) => chip(i, p.name, p.color)).join('')}
     </div>
     ${rows.length ? `<ol class="ledger-list">${rows.map(({ e, i }) => `
       <li class="ledger-entry k-${e.kind}${opts.current === i ? ' current' : ''}${opts.current !== null && i > opts.current ? ' later' : ''}">
@@ -85,7 +87,7 @@ export function renderLedgerList(state: GameState, opts: LedgerListOptions): str
           <time class="ledger-time" datetime="${new Date(e.at).toISOString()}">${clock(e.at)}</time>
         ${opts.canReplay ? '</button>' : '</div>'}
       </li>`).join('')}</ol>`
-      : `<p class="muted">${ledger.length ? 'Nothing matches this filter yet.' : 'Nothing has happened yet. Every build, roll and payout will be written here.'}</p>`}
+      : `<p class="muted">${ledger.length ? 'Nothing matches this filter yet.' : state.game === 'scrabble' ? 'Nothing has happened yet. Every word, pass and challenge will be written here.' : 'Nothing has happened yet. Every build, roll and payout will be written here.'}</p>`}
   </section>`;
 }
 

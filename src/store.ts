@@ -1,11 +1,12 @@
 /**
  * Browser storage under the app's name, with a fallback to the names it had before.
- * Reads try `hex-ledger/…` first, then the older prefixes, so a device that already has
+ * Reads try `game-ledger/…` first, then the older prefixes, so a device that already has
  * game-master credentials or settings from an earlier version keeps them. Writes always use
  * the current name.
  */
-const PREFIX = 'hex-ledger/';
-const OLD_PREFIXES = ['settlers-counter/', 'roll-ledger/'];
+const PREFIX = 'game-ledger/';
+/** Newest first: each is a name the app had before. */
+const OLD_PREFIXES = ['hex-ledger/', 'settlers-counter/', 'roll-ledger/'];
 
 type Area = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
