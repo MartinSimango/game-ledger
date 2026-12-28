@@ -40,7 +40,7 @@ Everything is described on the [features page](docs/FEATURES.md):
 
 ## Run it locally
 
-Requires Node 18+.
+Requires Node 18+ (Node 22.13+ for the sync server, which uses Node's built-in SQLite).
 
 ```bash
 git clone https://github.com/MartinSimango/hex-ledger.git
@@ -58,23 +58,24 @@ npm run build        # type-check + production build into dist/
 
 ### Play together on your local network
 
-Needs Docker (Docker Desktop or OrbStack).
+No Docker or database service needed: games are saved in a SQLite file, using the SQLite built into Node.
 
 ```bash
-npm start            # Postgres in Docker + production build + server on port 5173
+npm start            # production build + server on port 5173
 ```
 
 Open `http://<this computer's IP>:5173` (on macOS, `ipconfig getifaddr en0` prints the IP), tap **Start a new game**, and use **Invite** to get everyone else in.
 
-- Postgres listens on `127.0.0.1:5434` only. Devices talk to the Node server, never to the database directly.
+- **Where games are saved:** `~/.hex-ledger/hex-ledger.db`. Set `HEX_LEDGER_DATA_DIR` to keep it somewhere else, for example `HEX_LEDGER_DATA_DIR=/data npm start`. The folder is created private to your user, because the file holds password hashes.
+- **Back up:** copy the folder while the server is stopped, or run `sqlite3 ~/.hex-ledger/hex-ledger.db ".backup backup.db"` while it's running. **Delete every game:** stop the server and remove the folder.
 - Passwords are stored salted and hashed (scrypt), and repeated wrong guesses are slowed down. The connection is plain HTTP, so it's meant for your own Wi-Fi at the table, not the internet.
 - The password in an invite link sits after `#`, so it's never sent to the server or written to its logs, and it's removed from the address bar once you've joined.
 - Games saved before game masters existed show **Become the game master** the first time they're opened: set the two passwords and carry on with the same board.
-- `docker compose down -v` deletes every game.
+- **Coming from the Postgres version?** With the old database container still running, stop the server and run `npm run import:postgres -- postgres://settlers:settlers@127.0.0.1:5434/settlers`. It copies every game and its replay history into the SQLite file, and refuses to write into a folder that already has games.
 
-**Trying changes on other devices:** `npm run dev:lan` runs a dev server at `http://<this computer's IP>:5001` with live reload and its **own database** (`settlers_dev`), so it can run alongside the real game on 5173 without touching it. Pages on 5001 reload whenever the code changes. (Port 5000 is taken by macOS's AirPlay Receiver.)
+**Trying changes on other devices:** `npm run dev:lan` runs a dev server at `http://<this computer's IP>:5001` with live reload and its **own database** (`~/.hex-ledger-dev`), so it can run alongside the real game on 5173 without touching it. Pages on 5001 reload whenever the code changes. (Port 5000 is taken by macOS's AirPlay Receiver.)
 
-**Developing:** `npm run dev:sync` runs a separate dev server on `http://localhost:5199` with live reload, backed by its own sync server on port 3099. It never touches the LAN port, so code changes don't reload anyone's game. (Earlier versions served the LAN game from the dev server, and every code change refreshed every player's page.)
+**Developing:** `npm run dev:sync` runs a separate dev server on `http://localhost:5199` with live reload, backed by its own sync server on port 3099. It never touches the LAN port, so code changes don't reload anyone's game. Set `HEX_LEDGER_DATA_DIR` to give it its own data folder.
 
 Contributions are welcome.
 

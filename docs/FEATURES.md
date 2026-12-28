@@ -84,7 +84,7 @@ The full list of what Hex Ledger does. [Back to the README](../README.md).
 - **Anyone can start their own game** from the home screen and run it as game master. One server can host many games at once, each with its own code.
 - **End game** (game master): after a confirmation that also records the winner (the points leader is suggested; pick someone else if victory-point cards decide it), play stops and everyone sees the final standings. The ledger records it, and Undo reopens the game.
 - **New game** (game master) starts a fresh game under the same code and passwords, so everyone stays connected. The previous game stays one undo away.
-- The game is stored in **PostgreSQL (in Docker)**, so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
+- The game is stored in **a SQLite file on the host computer** (`~/.hex-ledger/`, no Docker or database service), so it survives restarts. A badge shows **Live · N devices**, or **This device only** when there's no server (for example on GitHub Pages, where you're automatically in charge of a game on your own device).
 
 ## Housekeeping
 - **Undo and redo** for the last 50 actions (`⌘Z` / `⇧⌘Z`, or Ctrl on Windows and Linux), seen on every device.

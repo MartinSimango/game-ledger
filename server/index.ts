@@ -1,7 +1,7 @@
 /**
  * Sync server for Hex Ledger.
  *
- * Holds any number of games in Postgres. Each game has a join password (players can
+ * Holds any number of games in a SQLite file (see server/db.ts). Each game has a join password (players can
  * watch) and a game-master password (only the GM can change the game). Every change
  * is pushed to that game's viewers over Server-Sent Events. With STATIC_DIR set
  * (`npm start`) it also serves the built app, so devices only need one address.
@@ -22,93 +22,19 @@ import http from 'node:http';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
+import { HISTORY_BATCH, openDb } from './db.ts';
 import { AttemptLimiter, hashSecret, isValidGameId, newGameId, verifySecret } from './auth.ts';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
 /** Port other devices use to reach the app (differs from PORT when a dev server proxies to us). */
 const PUBLIC_PORT = Number(process.env.PUBLIC_PORT ?? PORT);
-const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://settlers:settlers@127.0.0.1:5434/settlers';
 const PROJECT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 /** Set by `npm start` to serve the built app (e.g. "dist"). */
 const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(PROJECT_ROOT, process.env.STATIC_DIR) : undefined;
 const MAX_BODY = 5 * 1024 * 1024;
 
-const pool = new pg.Pool({ connectionString: DATABASE_URL });
-
-await pool.query(`
-  CREATE TABLE IF NOT EXISTS games (
-    id         text PRIMARY KEY,
-    version    integer NOT NULL,
-    data       jsonb,
-    updated_at timestamptz NOT NULL DEFAULT now()
-  )`);
-await pool.query(`
-  ALTER TABLE games
-    ADD COLUMN IF NOT EXISTS password_hash text,
-    ADD COLUMN IF NOT EXISTS gm_hash text,
-    ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()`);
-
-// Every save is kept for replay and rewind: the game state without its ledger (the ledger is
-// append-only, so any earlier point is a prefix of the current one), plus the id of the last
-// ledger entry at that moment so a ledger entry can be matched to the board as it was.
-await pool.query(`
-  CREATE TABLE IF NOT EXISTS game_history (
-    game_id    text NOT NULL,
-    version    integer NOT NULL,
-    state      jsonb NOT NULL,
-    last_entry text,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (game_id, version)
-  )`);
-
-/** Keep a copy of this version for replay. Never fails the save it belongs to. */
-async function recordHistory(id: string, version: number, sessionJson: string) {
-  try {
-    await pool.query(
-      `INSERT INTO game_history (game_id, version, state, last_entry)
-       SELECT $1, $2, (s->'state') - 'ledger'::text, (s->'state'->'ledger'->-1)->>'id'
-       FROM (SELECT $3::jsonb AS s) x
-       WHERE s->'state' IS NOT NULL
-       ON CONFLICT DO NOTHING`,
-      [id, version, sessionJson],
-    );
-  } catch (err) {
-    console.error('Could not keep replay history:', (err as Error).message);
-  }
-}
-
-/** Most versions one request may ask for. */
-const HISTORY_BATCH = 60;
-
-interface GameRow {
-  version: number;
-  data: unknown;
-  password_hash: string | null;
-  gm_hash: string | null;
-}
-
-async function getGame(id: string): Promise<GameRow | null> {
-  const { rows } = await pool.query<GameRow>(
-    'SELECT version, data, password_hash, gm_hash FROM games WHERE id = $1',
-    [id],
-  );
-  return rows[0] ?? null;
-}
-
-/** Compare-and-set: only writes if nobody else has saved since `baseVersion`. */
-async function saveGame(id: string, baseVersion: number, session: unknown): Promise<number | null> {
-  const sessionJson = JSON.stringify(session);
-  const { rows } = await pool.query<{ version: number }>(
-    `UPDATE games SET data = $2, version = version + 1, updated_at = now()
-     WHERE id = $1 AND version = $3 RETURNING version`,
-    [id, sessionJson, baseVersion],
-  );
-  const version = rows[0]?.version ?? null;
-  if (version !== null) await recordHistory(id, version, sessionJson);
-  return version;
-}
+const store = openDb();
 
 // ── Server-Sent Events, per game ───────────────────────────────────────────
 
@@ -239,15 +165,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     const [passwordHash, gmHash] = await Promise.all([hashSecret(body.password), hashSecret(body.gmPassword)]);
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = newGameId();
-      const { rowCount } = await pool.query(
-        `INSERT INTO games (id, version, data, password_hash, gm_hash) VALUES ($1, 1, $2, $3, $4)
-         ON CONFLICT (id) DO NOTHING`,
-        [id, JSON.stringify(body.session), passwordHash, gmHash],
-      );
-      if (rowCount) {
-        await recordHistory(id, 1, JSON.stringify(body.session));
-        return json(res, 201, { id, version: 1 });
-      }
+      if (store.createGame(id, body.session, passwordHash, gmHash)) return json(res, 201, { id, version: 1 });
     }
     throw new HttpError(500, 'Could not pick a game code.');
   }
@@ -261,7 +179,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
   const id = parts[2];
   const action = parts[3] ?? '';
   if (!isValidGameId(id)) throw new HttpError(404, 'Game not found.');
-  const game = await getGame(id);
+  const game = store.getGame(id);
   if (!game) throw new HttpError(404, 'Game not found.');
   const claimed = game.password_hash !== null && game.gm_hash !== null;
 
@@ -273,12 +191,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     if (!body.password || !body.gmPassword) throw new HttpError(400, 'Both passwords are needed.');
     if (body.password === body.gmPassword) throw new HttpError(400, 'Use a different game-master password.');
     const [passwordHash, gmHash] = await Promise.all([hashSecret(body.password), hashSecret(body.gmPassword)]);
-    const { rowCount } = await pool.query(
-      `UPDATE games SET password_hash = $2, gm_hash = $3
-       WHERE id = $1 AND password_hash IS NULL AND gm_hash IS NULL`,
-      [id, passwordHash, gmHash],
-    );
-    if (!rowCount) throw new HttpError(409, 'This game already has a game master.');
+    if (!store.claimGame(id, passwordHash, gmHash)) throw new HttpError(409, 'This game already has a game master.');
     return json(res, 200, { ok: true });
   }
 
@@ -305,9 +218,9 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     if (typeof body.baseVersion !== 'number' || !body.session || typeof body.session !== 'object') {
       throw new HttpError(400, 'Expected { baseVersion, session }.');
     }
-    const version = await saveGame(id, body.baseVersion, body.session);
+    const version = store.saveGame(id, body.baseVersion, body.session);
     if (version === null) {
-      const latest = await getGame(id);
+      const latest = store.getGame(id);
       return json(res, 409, { version: latest?.version ?? 0, session: latest?.data ?? null });
     }
     json(res, 200, { version });
@@ -321,18 +234,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
       throw new HttpError(401, 'Wrong password.');
     }
     const wanted = (url.searchParams.get('versions') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-    if (wanted.length) {
-      const { rows } = await pool.query<{ version: number; state: unknown }>(
-        'SELECT version, state FROM game_history WHERE game_id = $1 AND version = ANY($2::int[])',
-        [id, wanted.slice(0, HISTORY_BATCH)],
-      );
-      return json(res, 200, { states: rows });
-    }
-    const { rows } = await pool.query<{ version: number; last_entry: string | null; at: Date }>(
-      'SELECT version, last_entry, created_at AS at FROM game_history WHERE game_id = $1 ORDER BY version',
-      [id],
-    );
-    return json(res, 200, { versions: rows.map((r) => ({ v: r.version, last: r.last_entry, at: r.at.getTime() })) });
+    if (wanted.length) return json(res, 200, { states: store.historyStates(id, wanted.slice(0, HISTORY_BATCH)) });
+    return json(res, 200, { versions: store.historyVersions(id) });
   }
 
   if (action === 'events' && req.method === 'GET') {
@@ -349,7 +252,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     if (!set) listeners.set(id, (set = new Set()));
     const viewers = set;
     viewers.add(res);
-    const latest = await getGame(id);
+    const latest = store.getGame(id);
     send(res, { type: 'game', version: latest?.version ?? 0, session: latest?.data ?? null, origin: null });
     broadcastClients(id);
     req.on('close', () => {
@@ -381,4 +284,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Hex Ledger sync server on http://${HOST}:${PORT}${STATIC_DIR ? ` (serving ${STATIC_DIR})` : ''}`);
+  console.log(`Games are stored in ${store.file}`);
 });
