@@ -1,3 +1,9 @@
+## [0.8.0](https://github.com/MartinSimango/hex-ledger/compare/v0.7.0...v0.8.0) (2026-12-28)
+
+### Features
+
+* store games in SQLite instead of Postgres ([f1f6c8f](https://github.com/MartinSimango/hex-ledger/commit/f1f6c8fb17fde097ad8a14ad5604e4ced0223169))
+
 ## [0.7.0](https://github.com/MartinSimango/settlers-counter/compare/v0.6.0...v0.7.0) (2026-12-26)
 
 ### Features
