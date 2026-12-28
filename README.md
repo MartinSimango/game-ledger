@@ -1,30 +1,17 @@
 # Game Ledger
 
-**An open-source ledger for games played in person.** MIT licensed.
+**An open-source ledger for in-person games like Catan and Scrabble.** MIT licensed.
 
-Game Ledger is designed as an in-person companion for games like Catan and Scrabble: it sits beside the table, writes the game down and keeps the score, so nothing gets missed or miscounted. It starts with two games, and the game master picks one when they start:
-
-- **Catan** (hex-tile settling): every roll and who received what, every settlement, city, road and harbor, every robber move and award.
-- **Scrabble**: a board that scores each word for you, including premium squares, cross-words, blanks and the 50-point bingo.
+Game Ledger is an in-person companion for games like Catan and Scrabble. It sits beside your real board, with your own dice, cards and tiles. It writes the game down and keeps the score, so nothing gets missed or miscounted, and anyone can open the ledger to settle "wait, did I get paid for that 8?" or "how many was that word?". The game can be **replayed** afterwards, board and all. The game master picks Catan or Scrabble when they start a game, and more games can be added later.
 
 **▶ Use it now: https://martinsimango.github.io/game-ledger/**. No install, no account, works on your phone.
 
-You play on your real board, with your own dice, cards and tiles. Anyone can open the ledger to settle "wait, did I get paid for that 8?" or "how many was that word?", and the game can be **replayed** afterwards, board and all.
-
-In-person play is the whole point: the screen is a notepad beside the board, not a replacement for it. Rotating and 3D views are there so each person can see the board from where they sit. It keeps the in-person feel on purpose. It **doesn't track anyone's hand, rack or the bank**: those stay secret at the table, so the ledger records what happened, not what's hidden. A replay shows the board, rolls, words and scores, not hands.
-
-![Catan in 2D: roads, harbors, settlements and cities, with the hexes that paid out on a roll of 10 highlighted](docs/board-2d.png)
-
-![Catan in 3D, which you can spin and zoom](docs/board-3d.png)
-
-![Scrabble: tap a square, type the new tiles, and see the words and score before you play](docs/scrabble.png)
-
-![The same Scrabble game in 3D, which everyone can spin and zoom](docs/scrabble-3d.png)
+In-person play is the whole point: the screen is a notepad beside the board, not a replacement for it. Turning the board and the 3D view are there so each person can see it from where they sit. It **doesn't track anyone's hand, rack or the bag**: those stay secret at the table, so the ledger records what happened, not what's hidden.
 
 ## Contents
 
 - [Games](#games)
-- [Features](#features)
+- [What every game has](#what-every-game-has)
 - [Run it locally](#run-it-locally)
   - [Play together on your local network](#play-together-on-your-local-network)
 - [Disclaimer](#disclaimer)
@@ -32,30 +19,25 @@ In-person play is the whole point: the screen is a notepad beside the board, not
 
 ## Games
 
-| | Catan | Scrabble |
-|---|---|---|
-| Players | 2–6 | 2–4 |
-| The game master enters | builds, roads, rolls, robber | words, passes, challenges |
-| Worked out for you | payouts per roll, points, longest road, harbor access | word and cross-word scores, premium squares, bingos, rack penalties, blank swaps |
-| Board | 2D (turnable) and 3D, with a random map option | 15×15, 2D (turnable) and 3D, with a live score preview |
+### Catan
 
-## Features
+Hex-tile settling for 2–6 players. You copy your real board into the app (or deal a random one), then the game master taps in every build, road and roll. Game Ledger works out who collects what on each roll (robber included), counts points and the longest road, shows who can trade at which harbor, and charts how the dice have behaved. The board can be turned to face you and viewed in 3D.
 
-Everything is described on the [features page](docs/FEATURES.md):
+**[Catan page, with screenshots and the full feature list →](docs/games/catan/README.md)**
 
-- [Choosing a game](docs/FEATURES.md#choosing-a-game)
-- [Scrabble](docs/FEATURES.md#scrabble)
-- [Ledger and replay](docs/FEATURES.md#ledger-and-replay)
-- [Board setup](docs/FEATURES.md#board-setup)
-- [Board view](docs/FEATURES.md#board-view)
-- [Building](docs/FEATURES.md#building)
-- [Roads and harbors (optional)](docs/FEATURES.md#roads-and-harbors-optional)
-- [Rolling](docs/FEATURES.md#rolling)
-- [Stats tab](docs/FEATURES.md#stats-tab)
-- [Points](docs/FEATURES.md#points)
-- [Game master and players (with the sync server)](docs/FEATURES.md#game-master-and-players-with-the-sync-server)
-- [Housekeeping](docs/FEATURES.md#housekeeping)
-- [Deliberately left out](docs/FEATURES.md#deliberately-left-out)
+### Scrabble
+
+A 15×15 board for 2–4 players. Tap a square, type the new tiles, and see the words and score before you play: premium squares, cross-words, blanks and the 50-point bingo are all counted. Challenges, passes, a house rule for swapping blanks, rack penalties at the end, and stats are covered. The board can be turned to face you and viewed in 3D.
+
+**[Scrabble page, with screenshots and the full feature list →](docs/games/scrabble/README.md)**
+
+## What every game has
+
+- A **ledger** everyone can read, and **replay and rewind** of the whole game.
+- A **game master** who enters the moves, with **invite links and a QR code** so players watch live on their own phones.
+- **Undo and redo**, **End game** with a recorded winner, and saving that survives a refresh.
+
+**[Features every game has →](docs/FEATURES.md)**
 
 ## Run it locally
 

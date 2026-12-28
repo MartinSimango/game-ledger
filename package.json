@@ -2,7 +2,7 @@
   "name": "game-ledger",
   "private": true,
   "version": "0.1.0",
-  "description": "An open-source ledger for games played in person: it writes down every roll, build and word, keeps the score, and can replay the game. Hex-tile settling and Scrabble so far.",
+  "description": "An open-source ledger for in-person games like Catan and Scrabble: it writes down every roll, build and word, keeps the score, and can replay the game.",
   "license": "MIT",
   "repository": {
     "type": "git",
