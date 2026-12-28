@@ -1,3 +1,9 @@
+## [0.9.0](https://github.com/MartinSimango/game-ledger/compare/v0.8.0...v0.9.0) (2026-12-28)
+
+### Features
+
+* rename to Game Ledger and add Scrabble ([f8f63ac](https://github.com/MartinSimango/game-ledger/commit/f8f63ace57df832cad758a1ea687d339b66d9fdd))
+
 ## [0.8.0](https://github.com/MartinSimango/hex-ledger/compare/v0.7.0...v0.8.0) (2026-12-28)
 
 ### Features
