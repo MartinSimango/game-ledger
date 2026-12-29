@@ -63,6 +63,7 @@ export function renderGroup(g: GroupData | null, ui: GroupUI): string {
     </nav>
     ${ui.error ? `<p class="form-error" role="alert">${escapeHtml(ui.error)}</p>` : ''}
     ${ui.notice ? `<p class="hint-note">${escapeHtml(ui.notice)}</p>` : ''}
+    ${g.local ? '' : `<p class="muted small group-code">Group code <b>${escapeHtml(g.id)}</b>. To open this group on another phone or computer, use <i>Group game → Open a group you run on another device</i> with this code and the group’s game-master password.</p>`}
     ${body}
   </main>`;
 }
