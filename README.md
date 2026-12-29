@@ -11,6 +11,7 @@ In-person play is the whole point: the screen is a notepad beside the board, not
 ## Contents
 
 - [Games](#games)
+- [Groups](#groups)
 - [What every game has](#what-every-game-has)
 - [Run it locally](#run-it-locally)
   - [Play together on your local network](#play-together-on-your-local-network)
@@ -19,23 +20,21 @@ In-person play is the whole point: the screen is a notepad beside the board, not
 
 ## Games
 
-### Catan
+- [Catan](docs/games/catan/README.md)
+- [Scrabble](docs/games/scrabble/README.md)
 
-Hex-tile settling for 2–6 players. You copy your real board into the app (or deal a random one), then the game master taps in every build, road and roll. Game Ledger works out who collects what on each roll (robber included), counts points and the longest road, shows who can trade at which harbor, and charts how the dice have behaved. The board can be turned to face you and viewed in 3D.
+More games can be added later.
 
-**[Catan page, with screenshots and the full feature list →](docs/games/catan/README.md)**
+## Groups
 
-### Scrabble
+A group is the people you play with regularly, like your family or your Friday night friends. Game Ledger remembers a group's **permanent players** and **every game you finish together**, so you can look back at old games, replay them, and see each player's **stats**: wins, Scrabble and Catan numbers, and head to head. Groups are optional: a one-off game needs none.
 
-A 15×15 board for 2–4 players. Tap a square, type the new tiles, and see the words and score before you play: premium squares, cross-words, blanks and the 50-point bingo are all counted. Challenges, passes, a house rule for swapping blanks, rack penalties at the end, and stats are covered. The board can be turned to face you and viewed in 3D.
-
-**[Scrabble page, with screenshots and the full feature list →](docs/games/scrabble/README.md)**
+**[How groups work →](docs/GROUPS.md)**
 
 ## What every game has
 
-- A **ledger** everyone can read, and **replay and rewind** of the whole game.
+- A **ledger** everyone can read, and **replay** of the whole game.
 - A **game master** who enters the moves, with **invite links and a QR code** so players watch live on their own phones. Passwords are optional: skip them at your own table.
-- **Groups**: the people you play with regularly, with a **history of finished games** to look back at and replay (finished games can't be changed), **permanent players** you pick when starting a game, and their **stats** (wins, Scrabble and Catan numbers, head to head). **[How groups work →](docs/GROUPS.md)**
 - **Undo and redo** while you play, **End game** with a recorded winner, and saving that survives a refresh.
 
 **[Features every game has →](docs/FEATURES.md)**
