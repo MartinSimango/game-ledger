@@ -22,19 +22,11 @@
 - Replay uses the copies the sync server keeps of every save. On the one-device version you still get the ledger, but not replay.
 
 ## Groups: past games, permanent players and stats
-A **group** is a game master's circle of regulars, for example "Friday night". It keeps the history of your finished games and your permanent players. It's for the game master only.
-- **The first screen offers three ways to start:** **Select a group**, **Create a group**, or **Play without a group**, with a short explanation of what a group is. Pick a group and you go straight to setting up the game, with that group chosen. A group is optional.
-- **Back works everywhere:** the browser's Back and Forward buttons move between the start screen, setting up, the game and a group's page, and each screen has its own **← Back**. Going back from a game doesn't end it.
-- **Create one** on the home screen (a name and a game-master password, or tick **No password**), or open one you run on another device with its code (and password, if it has one). Games in a group are run with the group's game-master password. On the one-device version groups are saved in the browser, with no password.
-- **Past games:** every finished game, newest first, with the scores and a 👑 on the winner. Tap one to look back at it: the board as it ended, the whole ledger, and the **move-by-move replay**. You can't change a finished game, rewind it or reopen it.
-- **Permanent players:** add the people you play with once (name and colour). When you start a game, pick them for each seat, or leave a seat as a **Guest** (and tap **☆ Save as permanent** if a guest turns out to be a regular). Retiring a player hides them from the picker but keeps their history.
-- **Stats for each permanent player:**
-  - everyone: games, wins and win rate, overall and for each game;
-  - **Scrabble:** average score, best game, best play (and the word), bingos;
-  - **Catan:** average points, how often they ended with Longest Road and Largest Army, cards collected from rolls per game;
-  - **Head to head:** the higher score in a shared game wins, for every pair of permanent players.
-- With a sync server a group lives on the server, so it follows you to any device. On the one-device version, history and players are kept in the browser (the last 15 finished games, with the ledger but without move-by-move replay).
-- Finished games are final. The server refuses any change to one. Starting the next game in the same slot moves the finished game, with its replay history, into the group's history first.
+A **group** is the people you play with regularly. It keeps their finished games, to look back at and replay, and their permanent players, with stats (wins, Scrabble and Catan numbers, head to head). Groups are optional. **[Everything about groups →](GROUPS.md)**
+
+- **The start screen** has two big buttons, **Group game** and **No-group game**, plus **Previous games** and **Join someone else's game**, each on its own page.
+- **Back works everywhere:** the browser's Back and Forward buttons and each screen's **← Back** return to the previous page, even after a page load. Going back from a game doesn't end it: resume it from the start screen.
+- **Finished games are final:** no undo or reopening, and the server refuses any change.
 
 ## Game master and players (with the sync server)
 - **The game master runs the game.** They create it, enter the player names and enter every move: builds and rolls in Catan, words in Scrabble. Nobody else can change anything; the server refuses edits without the game-master password.

@@ -35,7 +35,7 @@ A 15×15 board for 2–4 players. Tap a square, type the new tiles, and see the 
 
 - A **ledger** everyone can read, and **replay and rewind** of the whole game.
 - A **game master** who enters the moves, with **invite links and a QR code** so players watch live on their own phones. Passwords are optional: skip them at your own table.
-- **Groups**: the game master's regulars, with a **history of finished games** to look back at, replay and rewind (finished games can't be changed), **permanent players** you pick when starting a game, and their **stats** (wins, Scrabble and Catan numbers, head to head).
+- **Groups**: the people you play with regularly, with a **history of finished games** to look back at and replay (finished games can't be changed), **permanent players** you pick when starting a game, and their **stats** (wins, Scrabble and Catan numbers, head to head). **[How groups work →](docs/GROUPS.md)**
 - **Undo and redo** while you play, **End game** with a recorded winner, and saving that survives a refresh.
 
 **[Features every game has →](docs/FEATURES.md)**
