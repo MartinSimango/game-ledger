@@ -1,3 +1,9 @@
+## [0.10.0](https://github.com/MartinSimango/game-ledger/compare/v0.9.0...v0.10.0) (2026-12-29)
+
+### Features
+
+* groups with game history, permanent players and stats ([256f6f1](https://github.com/MartinSimango/game-ledger/commit/256f6f11ee35aa7ec72d9dab985ffcb82267dcdc))
+
 ## [0.9.0](https://github.com/MartinSimango/game-ledger/compare/v0.8.0...v0.9.0) (2026-12-28)
 
 ### Features
