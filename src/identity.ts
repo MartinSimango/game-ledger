@@ -5,12 +5,18 @@ import { local } from './store';
  */
 export interface GameCreds {
   password: string;
-  /** Present when this device is (or was) the game master. */
+  /** Present when this device is (or was) the game master. Empty for a game with no password. */
   gmPassword?: string;
+  /** This device is the game master of a game that has no passwords. */
+  isGm?: boolean;
+  /** The game has no passwords: anyone with its code can join. */
+  open?: boolean;
   /** Which player this person is; null = just watching; undefined = not chosen yet. */
   playerIndex?: number | null;
-  /** Short description for the Resume list, e.g. "5 players · 30 hexes". */
+  /** Short description for the Resume list, e.g. "Scrabble · 4 players". */
   title?: string;
+  /** The group the game belongs to, if any. */
+  group?: string;
   lastSeen?: number;
 }
 
@@ -48,6 +54,7 @@ export function forgetGmPassword(id: string) {
   const all = readAll();
   if (all[id]) {
     delete all[id].gmPassword;
+    delete all[id].isGm;
     writeAll(all);
   }
 }
@@ -61,6 +68,58 @@ export function forgetGame(id: string) {
 /** Games this device has joined or created, most recent first. */
 export function knownGames(): { id: string; creds: GameCreds }[] {
   return Object.entries(readAll())
+    .map(([id, creds]) => ({ id, creds }))
+    .sort((a, b) => (b.creds.lastSeen ?? 0) - (a.creds.lastSeen ?? 0));
+}
+
+// ── Groups this device is the game master of ────────────────────────────────
+
+export interface GroupCreds {
+  name: string;
+  /** Empty for a group with no password. */
+  gmPassword: string;
+  /** The group has no password: anyone with its code can manage it. */
+  open?: boolean;
+  lastSeen?: number;
+}
+
+const GROUPS_KEY = 'groups';
+
+function readGroups(): Record<string, GroupCreds> {
+  try {
+    return JSON.parse(local.get(GROUPS_KEY) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export function getGroupCreds(id: string): GroupCreds | null {
+  return readGroups()[id] ?? null;
+}
+
+export function saveGroupCreds(id: string, creds: { name: string; gmPassword: string; open?: boolean }) {
+  const all = readGroups();
+  all[id] = { ...creds, lastSeen: Date.now() };
+  try {
+    local.set(GROUPS_KEY, JSON.stringify(all));
+  } catch {
+    // storage unavailable: the group still works for this visit
+  }
+}
+
+export function forgetGroup(id: string) {
+  const all = readGroups();
+  delete all[id];
+  try {
+    local.set(GROUPS_KEY, JSON.stringify(all));
+  } catch {
+    // ignore
+  }
+}
+
+/** Groups this device has created or signed in to, most recent first. */
+export function knownGroups(): { id: string; creds: GroupCreds }[] {
+  return Object.entries(readGroups())
     .map(([id, creds]) => ({ id, creds }))
     .sort((a, b) => (b.creds.lastSeen ?? 0) - (a.creds.lastSeen ?? 0));
 }

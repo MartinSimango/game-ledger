@@ -4,7 +4,7 @@ import { buildBoard } from '../board/geometry';
 import { handTotal, type ProductionResult } from '../engine/production';
 import { featureOn, gameStarted, mapComplete, mapLocked } from '../engine/actions';
 import { HARBOR_COUNTS, HARBOR_KINDS } from '../engine/harbors';
-import { RESOURCES, TERRAINS, type Feature, type GameKind, type GameState, type Hand, type HarborKind, type LayoutId } from '../types';
+import { RESOURCES, TERRAINS, type Feature, type GameKind, type GameState, type Hand, type HarborKind, type LayoutId, type Member } from '../types';
 import { GAME_NAMES } from '../games';
 import { harborLabel, type Mode } from './board';
 import type { LedgerFilter } from './ledger';
@@ -41,7 +41,7 @@ export interface UIState {
   /** Invite panel open (game master). */
   showInvite: boolean;
   /** Which screen this device shows (not synced). */
-  view: 'table' | 'stats' | 'ledger';
+  view: 'table' | 'stats' | 'ledger' | 'view';
   /** Ledger tab: which entries to list. */
   ledgerFilter: LedgerFilter;
   /** Board rotation in 60° steps, so it matches this person's side of the table (not synced). */
@@ -77,6 +77,17 @@ export interface SetupOptions {
   separateRed?: boolean;
   /** Which game is being set up (missing = the hex-tile game). */
   game?: GameKind;
+  /** Groups this device runs (or its own device group, offline): history and permanent players. */
+  groups?: { id: string; name: string; open?: boolean }[];
+  /** Leave both passwords out: anyone who knows the game code can join. */
+  noPasswords?: boolean;
+  /** The group the new game belongs to (null/undefined = none). */
+  groupId?: string | null;
+  /** Name of that group, when it is fixed (restarting a game keeps its group). */
+  lockedGroup?: string;
+  /** Permanent players of the chosen group, and which one sits in each seat (null = a guest). */
+  members?: Member[];
+  memberIds?: (string | null)[];
 }
 
 export interface MapStart {
@@ -112,11 +123,50 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
   const def = LAYOUTS[layout];
   const [minPlayers, maxPlayers] = scrabble ? [SCRABBLE_PLAYERS.min, SCRABBLE_PLAYERS.max] : [def.minPlayers, def.maxPlayers];
   const shown = Math.min(Math.max(count, minPlayers), maxPlayers);
-  const rows = Array.from({ length: shown }, (_, i) => `
-    <label class="player-row" style="--i:${i}">
-      <input type="color" name="color${i}" value="${colors[i] ?? PLAYER_COLORS[i]}" aria-label="Player ${i + 1} colour"/>
-      <input type="text" name="name${i}" value="${escapeHtml(names[i] ?? DEFAULT_NAMES[i])}" maxlength="16" aria-label="Player ${i + 1} name"/>
-    </label>`).join('');
+  const pickable = (opts.members ?? []).filter((m) => !m.archived);
+  const hasGroup = !!opts.groupId;
+  const taken = new Set((opts.memberIds ?? []).slice(0, shown).filter((x): x is string => !!x));
+  const rows = Array.from({ length: shown }, (_, i) => {
+    const mine = opts.memberIds?.[i] ?? null;
+    const guestName = (names[i] ?? '').trim();
+    return `
+    <div class="player-row-wrap" style="--i:${i}">
+      <label class="player-row">
+        <input type="color" name="color${i}" value="${colors[i] ?? PLAYER_COLORS[i]}" ${mine ? 'disabled' : ''} aria-label="Player ${i + 1} colour"/>
+        <input type="text" name="name${i}" value="${escapeHtml(names[i] ?? DEFAULT_NAMES[i])}" maxlength="16" ${mine ? 'readonly' : ''} aria-label="Player ${i + 1} name"/>
+      </label>
+      ${hasGroup ? `<div class="member-pick">
+        ${pickable.length ? `<select name="member${i}" data-change="setup" aria-label="Player ${i + 1} is">
+          <option value="">Guest</option>
+          ${pickable.map((m) => `<option value="${escapeHtml(m.id)}" ${mine === m.id ? 'selected' : ''} ${taken.has(m.id) && mine !== m.id ? 'disabled' : ''}>${escapeHtml(m.name)}</option>`).join('')}
+        </select>` : ''}
+        ${!mine && guestName ? `<button type="button" class="link-btn" data-action="member-from-setup" data-index="${i}" title="Add ${escapeHtml(guestName)} to your permanent players">☆ Save as permanent</button>` : ''}
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  const chosenGroup = opts.groups?.find((g) => g.id === opts.groupId);
+  const groupFieldset = opts.lockedGroup
+    ? `<fieldset class="group-pick"><legend>Group</legend><p class="hint-dark">Playing in <b>${escapeHtml(opts.lockedGroup)}</b>.</p></fieldset>`
+    : opts.restart
+      ? ''
+      : `<fieldset class="group-pick"><legend>Group</legend>
+          ${opts.groups?.length ? `<select name="group" data-change="setup" aria-label="Group">
+            <option value="">No group, just this game</option>
+            ${opts.groups.map((g) => `<option value="${escapeHtml(g.id)}" ${opts.groupId === g.id ? 'selected' : ''}>${escapeHtml(g.name)}</option>`).join('')}
+          </select>
+          <p class="hint-dark">${opts.groupId === 'local'
+    ? 'Its finished games and permanent players are kept on this device. <a href="?group=local">Open them →</a>'
+    : opts.groupId ? 'Its finished games are kept in the group, and you can pick its permanent players below.' : 'Pick a group to keep this game in its history and use permanent players.'}</p>`
+    : '<p class="hint-dark">Create a group on the home screen to keep a history of finished games and permanent players with stats.</p>'}
+        </fieldset>`;
+  const passwords = opts.joinPassword === undefined ? '' : chosenGroup?.open
+    ? '<fieldset><legend>Passwords</legend><p class="hint-dark">This group has no password, so neither does the game: anyone who knows the game code can join.</p></fieldset>'
+    : `<fieldset><legend>Passwords</legend>
+        ${opts.groupId ? '' : `<label class="check-tile no-pw"><input type="checkbox" name="noPasswords" data-change="setup" ${opts.noPasswords ? 'checked' : ''}/> No passwords <span>anyone who knows the game code can join. Fine at your own table</span></label>`}
+        ${!opts.groupId && opts.noPasswords
+    ? '<p class="hint-dark">Players join with the invite link or the game code. You’re the game master on this phone or computer.</p>'
+    : `<div class="stack">${passwordFields(opts.joinPassword, !opts.groupId)}</div>${opts.groupId ? '<p class="hint-dark">The group’s game-master password runs this game.</p>' : ''}`}
+      </fieldset>`;
 
   const countOpts = Array.from({ length: maxPlayers - minPlayers + 1 }, (_, k) => minPlayers + k)
     .map((n) => `<option value="${n}" ${n === shown ? 'selected' : ''}>${n} players</option>`).join('');
@@ -143,13 +193,15 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
   return `
   <main class="setup">
     <div class="setup-card">
-      <p class="eyebrow">In-person game ledger</p>
+      <button type="button" class="back-link" data-action="back">← Back</button>
+      <p class="eyebrow">New game</p>
       <h1>Game Ledger</h1>
       <p class="lede">${scrabble
         ? 'Play on your real board with your own tiles. Every word is written down and scored for you, so nobody argues about the total.'
         : 'Play on your real board with real dice and cards. Every roll, build and payout is written down, so nothing at the table gets missed or miscounted.'}</p>
       <form id="setup-form">
         ${gamePicker(game)}
+        ${groupFieldset}
         ${scrabble ? '' : catanOnly}
         <fieldset>
           <legend>Players</legend>
@@ -158,7 +210,7 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
         </fieldset>
         ${scrabble ? '' : alsoTrack}
         ${scrabble ? '' : renderMapStart(opts)}
-        ${opts.joinPassword !== undefined ? `<fieldset><legend>Passwords</legend><div class="stack">${passwordFields(opts.joinPassword)}</div></fieldset>` : ''}
+        ${passwords}
         ${opts.error ? `<p class="form-error" role="alert">${escapeHtml(opts.error)}</p>` : ''}
         <button type="submit" class="btn primary big">${opts.restart ? 'Start the new game →' : scrabble ? 'Start the game →' : 'Lay out the board →'}</button>
         ${opts.restart ? '<p class="hint-dark">Same game code and passwords, so everyone stays connected.</p><button type="button" class="btn ghost-dark" data-action="cancel-restart">Cancel</button>' : ''}
@@ -198,7 +250,7 @@ function miniBoard(rows: number[]): string {
 export function renderSyncStatus(status: 'local' | 'connecting' | 'live', clients: number): string {
   const label = status === 'live'
     ? `Live · ${clients} ${clients === 1 ? 'device' : 'devices'}`
-    : status === 'connecting' ? 'Reconnecting…' : 'This device only';
+    : status === 'connecting' ? 'Reconnecting…' : 'Saved in this browser';
   const title = status === 'local'
     ? 'No sync server here, so the game is saved on this device only.'
     : 'Changes are shared with every device connected to this address.';
@@ -227,11 +279,17 @@ export interface HeaderOptions {
   meLabel: string | null;
   meColor: string | null;
   syncStatus: string;
-  view: 'table' | 'stats' | 'ledger';
+  view: 'table' | 'stats' | 'ledger' | 'view';
   /** Game master: the game is running, so it can be ended. */
   canEnd?: boolean;
   /** Which game is being played, shown next to the app name. */
   gameName?: string;
+  /** The game is over: it can't be changed any more (no undo, redo or ending it again). */
+  ended?: boolean;
+  /** A finished game kept in a group's history: nothing can be started from it. */
+  archived?: boolean;
+  /** Where this game's group history lives, for the game master. */
+  historyHref?: string | null;
 }
 
 export function renderHeader(o: HeaderOptions): string {
@@ -243,22 +301,25 @@ export function renderHeader(o: HeaderOptions): string {
     : '';
   return `
   <header class="topbar">
-    <h1><a href="./" class="home-link" title="All games">Game Ledger</a></h1>
+    <h1><a href="./?home" class="home-link" data-action="minimise" title="Back to your groups. The game keeps going and you can resume it">Game Ledger</a></h1>
     ${o.gameName ? `<span class="game-chip" title="The game being played">${escapeHtml(o.gameName)}</span>` : ''}
     ${o.syncStatus}
     <nav class="views" role="tablist" aria-label="Screen">
       <button class="${o.view === 'table' ? 'on' : ''}" data-action="view" data-view="table" role="tab" aria-selected="${o.view === 'table'}">Table</button>
       <button class="${o.view === 'stats' ? 'on' : ''}" data-action="view" data-view="stats" role="tab" aria-selected="${o.view === 'stats'}">Stats</button>
       <button class="${o.view === 'ledger' ? 'on' : ''}" data-action="view" data-view="ledger" role="tab" aria-selected="${o.view === 'ledger'}">Ledger</button>
+      <button class="${o.view === 'view' ? 'on' : ''}" data-action="view" data-view="view" role="tab" aria-selected="${o.view === 'view'}" title="Turn the board, tilt it, or switch to 3D (this device only)">View</button>
     </nav>
     <div class="topbar-actions">
+      <button class="btn ghost" data-action="minimise" title="Back to the start screen. The game keeps going: resume it from there">← Back</button>
       ${who}
+      ${o.historyHref ? `<a class="btn ghost" href="${escapeHtml(o.historyHref)}" title="Past games, players and stats">History</a>` : ''}
       ${o.canEdit ? `
-        <button class="btn ghost" data-action="undo" ${o.canUndo ? '' : 'disabled'} title="Undo (⌘Z)">↶ Undo</button>
-        <button class="btn ghost" data-action="redo" ${o.canRedo ? '' : 'disabled'} title="Redo (⇧⌘Z)">↷ Redo</button>
-        ${o.isGM && o.online ? '<button class="btn ghost" data-action="open-invite">Invite</button>' : ''}
-        ${o.canEnd ? '<button class="btn ghost" data-action="open-end-game">End game</button>' : ''}
-        <button class="btn ghost" data-action="new-game">New game</button>` : ''}
+        ${o.ended ? '' : `<button class="btn ghost" data-action="undo" ${o.canUndo ? '' : 'disabled'} title="Undo (⌘Z)">↶ Undo</button>
+        <button class="btn ghost" data-action="redo" ${o.canRedo ? '' : 'disabled'} title="Redo (⇧⌘Z)">↷ Redo</button>`}
+        ${o.isGM && o.online && !o.ended ? '<button class="btn ghost" data-action="open-invite">Invite</button>' : ''}
+        ${o.canEnd && !o.ended ? '<button class="btn ghost" data-action="open-end-game">End game</button>' : ''}
+        ${o.archived ? '' : '<button class="btn ghost" data-action="new-game">New game</button>'}` : ''}
     </div>
   </header>`;
 }

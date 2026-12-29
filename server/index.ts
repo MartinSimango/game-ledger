@@ -13,7 +13,13 @@
  *   POST /api/games/:id/join         ← { password }                       → { version, session }
  *   POST /api/games/:id/gm           ← { gmPassword }                     → { ok }
  *   POST /api/games/:id/claim        ← { password, gmPassword }           → { ok }   (games without passwords only)
- *   PUT  /api/games/:id              ← X-GM-Password, { baseVersion, session, clientId } → { version } | 409
+ *   PUT  /api/games/:id              ← X-GM-Password, { baseVersion, session, clientId } → { version } | 409 | 403 (game over)
+ *   POST /api/groups                 ← { name, gmPassword }                → { id }
+ *   GET  /api/groups/:id             → { exists, name }
+ *   POST /api/groups/:id/auth        ← { gmPassword }                      → { ok }
+ *   GET  /api/groups/:id/overview    ← X-GM-Password → { name, members, games }   (history and permanent players)
+ *   POST /api/groups/:id/members     ← X-GM-Password, { name, color }      → { member }
+ *   PATCH /api/groups/:id/members/:m ← X-GM-Password, { name?, color?, archived? } → { member }
  *   GET  /api/games/:id/events?key=  → SSE: { type: 'game', version, session, origin } | { type: 'clients', clients }
  */
 import { createReadStream } from 'node:fs';
@@ -23,7 +29,7 @@ import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HISTORY_BATCH, openDb } from './db.ts';
-import { AttemptLimiter, hashSecret, isValidGameId, newGameId, verifySecret } from './auth.ts';
+import { AttemptLimiter, hashSecret, isValidGameId, newGameId, OPEN_SECRET, verifySecret } from './auth.ts';
 
 const PORT = Number(process.env.PORT ?? 3001);
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -102,6 +108,37 @@ async function checkSecret(req: http.IncomingMessage, id: string, secret: unknow
   return ok;
 }
 
+/** Like checkSecret, but any of several hashes will do (the join password or the game-master password). */
+async function checkAny(req: http.IncomingMessage, id: string, secret: unknown, stored: (string | null)[]) {
+  const key = clientKey(req, id);
+  if (limiter.blocked(key)) throw new HttpError(429, 'Too many wrong passwords. Wait a minute and try again.');
+  let ok = false;
+  for (const hash of stored) {
+    if (await verifySecret(typeof secret === 'string' ? secret : null, hash)) {
+      ok = true;
+      break;
+    }
+  }
+  if (ok) limiter.succeed(key);
+  else limiter.fail(key);
+  return ok;
+}
+
+const newMemberId = () => newGameId(8);
+
+/** The group named in the URL, once the request has proved it is the game master of that group. */
+async function groupAsGm(req: http.IncomingMessage, groupId: string) {
+  const group = store.getGroup(groupId);
+  if (!group) throw new HttpError(404, 'Group not found.');
+  if (!(await checkSecret(req, `group:${groupId}`, req.headers['x-gm-password'], group.gm_hash))) {
+    throw new HttpError(403, 'Wrong game-master password for this group.');
+  }
+  return group;
+}
+
+const cleanName = (v: unknown, max = 24) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const cleanColor = (v: unknown) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : '#888888');
+
 /** Addresses other devices on the network can use to reach this server. */
 function lanUrls(): string[] {
   const urls: string[] = [];
@@ -158,16 +195,106 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
   if (url.pathname === '/api/health') return json(res, 200, { ok: true, lanUrls: lanUrls() });
 
   if (url.pathname === '/api/games' && req.method === 'POST') {
-    const body = await readJson<{ password?: string; gmPassword?: string; session?: unknown }>(req);
-    if (!body.password || !body.gmPassword) throw new HttpError(400, 'Both passwords are needed.');
-    if (body.password === body.gmPassword) throw new HttpError(400, 'Use a different game-master password.');
+    const body = await readJson<{ password?: string; gmPassword?: string; session?: unknown; groupId?: string; open?: boolean }>(req);
     if (!body.session || typeof body.session !== 'object') throw new HttpError(400, 'Missing game.');
-    const [passwordHash, gmHash] = await Promise.all([hashSecret(body.password), hashSecret(body.gmPassword)]);
+    // A game in a group is run with the group's game-master password. A game in a group that has no password
+    // is open too: nobody could be asked for a password the group never had.
+    let groupId: string | null = null;
+    let open = body.open === true;
+    let gmHash = OPEN_SECRET;
+    if (body.groupId) {
+      const group = store.getGroup(body.groupId);
+      if (!group) throw new HttpError(404, 'Group not found.');
+      if (group.gm_hash === OPEN_SECRET) open = true;
+      else {
+        open = false; // a group with a password never gets an open game
+        if (!(await checkSecret(req, `group:${group.id}`, body.gmPassword, group.gm_hash))) {
+          throw new HttpError(403, 'Wrong game-master password for this group.');
+        }
+      }
+      groupId = group.id;
+      gmHash = group.gm_hash;
+    }
+    let passwordHash = OPEN_SECRET;
+    if (!open) {
+      if (!body.password) throw new HttpError(400, 'A join password is needed, or choose no password.');
+      if (!body.groupId) {
+        if (!body.gmPassword) throw new HttpError(400, 'Both passwords are needed, or choose no password.');
+        if (body.password === body.gmPassword) throw new HttpError(400, 'Use a different game-master password.');
+        gmHash = await hashSecret(body.gmPassword);
+      }
+      passwordHash = await hashSecret(body.password);
+    } else {
+      gmHash = OPEN_SECRET;
+    }
     for (let attempt = 0; attempt < 5; attempt++) {
       const id = newGameId();
-      if (store.createGame(id, body.session, passwordHash, gmHash)) return json(res, 201, { id, version: 1 });
+      if (store.createGame(id, body.session, passwordHash, gmHash, groupId)) return json(res, 201, { id, version: 1 });
     }
     throw new HttpError(500, 'Could not pick a game code.');
+  }
+
+  // ── Groups: permanent players and the history of finished games ──
+  if (parts[0] === 'api' && parts[1] === 'groups') {
+    if (parts.length === 2 && req.method === 'POST') {
+      const body = await readJson<{ name?: string; gmPassword?: string; open?: boolean }>(req);
+      const name = cleanName(body.name, 40);
+      if (!name) throw new HttpError(400, 'Give the group a name.');
+      // "No password" is a deliberate choice, never what happens when a password is simply missing.
+      if (body.open !== true && (!body.gmPassword || body.gmPassword.length < 4)) {
+        throw new HttpError(400, 'Choose a game-master password of at least 4 characters, or choose no password.');
+      }
+      const gmHash = body.open === true ? OPEN_SECRET : await hashSecret(body.gmPassword!);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const id = newGameId();
+        if (store.createGroup(id, name, gmHash)) return json(res, 201, { id });
+      }
+      throw new HttpError(500, 'Could not pick a group code.');
+    }
+    const gid = parts[2];
+    if (!gid || !isValidGameId(gid)) throw new HttpError(404, 'Group not found.');
+    const sub = parts[3] ?? '';
+    if (sub === '' && req.method === 'GET') {
+      const group = store.getGroup(gid);
+      return json(res, 200, group ? { exists: true, name: group.name, open: group.gm_hash === OPEN_SECRET } : { exists: false });
+    }
+    if (sub === 'auth' && req.method === 'POST') {
+      const body = await readJson<{ gmPassword?: string }>(req);
+      const group = store.getGroup(gid);
+      if (!group) throw new HttpError(404, 'Group not found.');
+      if (!(await checkSecret(req, `group:${gid}`, body.gmPassword, group.gm_hash))) throw new HttpError(403, 'Wrong game-master password.');
+      return json(res, 200, { ok: true, name: group.name, open: group.gm_hash === OPEN_SECRET });
+    }
+    if (sub === 'overview' && req.method === 'GET') {
+      const group = await groupAsGm(req, gid);
+      return json(res, 200, { name: group.name, members: store.listMembers(gid), games: store.listGroupGames(gid) });
+    }
+    if (sub === 'members' && req.method === 'POST') {
+      await groupAsGm(req, gid);
+      const body = await readJson<{ name?: string; color?: string }>(req);
+      const name = cleanName(body.name, 16);
+      if (!name) throw new HttpError(400, 'Give the player a name.');
+      if (store.listMembers(gid).some((m) => !m.archived && m.name.toLowerCase() === name.toLowerCase())) {
+        throw new HttpError(409, `There is already a player called ${name}.`);
+      }
+      const member = { id: newMemberId(), name, color: cleanColor(body.color) };
+      store.addMember(gid, member);
+      return json(res, 201, { member: { ...member, archived: false } });
+    }
+    if (sub === 'members' && parts[4] && req.method === 'PATCH') {
+      await groupAsGm(req, gid);
+      const body = await readJson<{ name?: string; color?: string; archived?: boolean }>(req);
+      const patch: { name?: string; color?: string; archived?: boolean } = {};
+      if (body.name !== undefined) {
+        patch.name = cleanName(body.name, 16);
+        if (!patch.name) throw new HttpError(400, 'Give the player a name.');
+      }
+      if (body.color !== undefined) patch.color = cleanColor(body.color);
+      if (body.archived !== undefined) patch.archived = !!body.archived;
+      if (!store.updateMember(gid, parts[4], patch)) throw new HttpError(404, 'Player not found.');
+      return json(res, 200, { member: store.listMembers(gid).find((m) => m.id === parts[4]) });
+    }
+    return json(res, 404, { error: 'not found' });
   }
 
   if (parts[0] !== 'api' || parts[1] !== 'games' || !parts[2]) {
@@ -183,7 +310,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
   if (!game) throw new HttpError(404, 'Game not found.');
   const claimed = game.password_hash !== null && game.gm_hash !== null;
 
-  if (action === '' && req.method === 'GET') return json(res, 200, { exists: true, claimed });
+  if (action === '' && req.method === 'GET') return json(res, 200, { exists: true, claimed, open: game.password_hash === OPEN_SECRET });
 
   if (action === 'claim' && req.method === 'POST') {
     const body = await readJson<{ password?: string; gmPassword?: string }>(req);
@@ -199,8 +326,8 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
 
   if (action === 'join' && req.method === 'POST') {
     const body = await readJson<{ password?: string }>(req);
-    if (!(await checkSecret(req, id, body.password, game.password_hash))) throw new HttpError(401, 'Wrong password.');
-    return json(res, 200, { version: game.version, session: game.data });
+    if (!(await checkAny(req, id, body.password, [game.password_hash, game.gm_hash]))) throw new HttpError(401, 'Wrong password.');
+    return json(res, 200, { version: game.version, session: game.data, archived: game.archived });
   }
 
   if (action === 'gm' && req.method === 'POST') {
@@ -218,19 +345,22 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
     if (typeof body.baseVersion !== 'number' || !body.session || typeof body.session !== 'object') {
       throw new HttpError(400, 'Expected { baseVersion, session }.');
     }
-    const version = store.saveGame(id, body.baseVersion, body.session);
-    if (version === null) {
+    const saved = store.saveGame(id, body.baseVersion, body.session);
+    if (!saved.ok && saved.reason === 'ended') {
+      throw new HttpError(403, 'This game has ended, so it can no longer be changed.');
+    }
+    if (!saved.ok) {
       const latest = store.getGame(id);
       return json(res, 409, { version: latest?.version ?? 0, session: latest?.data ?? null });
     }
-    json(res, 200, { version });
-    broadcast(id, { type: 'game', version, session: body.session, origin: body.clientId ?? null });
+    json(res, 200, { version: saved.version });
+    broadcast(id, { type: 'game', version: saved.version, session: body.session, origin: body.clientId ?? null });
     return;
   }
 
   // Replay: GET history?key=… lists every saved version; add &versions=3,4,5 to fetch those boards.
   if (action === 'history' && req.method === 'GET') {
-    if (!(await checkSecret(req, id, url.searchParams.get('key'), game.password_hash))) {
+    if (!(await checkAny(req, id, url.searchParams.get('key'), [game.password_hash, game.gm_hash]))) {
       throw new HttpError(401, 'Wrong password.');
     }
     const wanted = (url.searchParams.get('versions') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
@@ -239,7 +369,7 @@ async function route(req: http.IncomingMessage, res: http.ServerResponse) {
   }
 
   if (action === 'events' && req.method === 'GET') {
-    if (!(await checkSecret(req, id, url.searchParams.get('key'), game.password_hash))) {
+    if (!(await checkAny(req, id, url.searchParams.get('key'), [game.password_hash, game.gm_hash]))) {
       throw new HttpError(401, 'Wrong password.');
     }
     res.writeHead(200, {

@@ -16,7 +16,7 @@ const clone = cloneState;
 
 export function newGame(
   layout: LayoutId,
-  players: { name: string; color: string }[],
+  players: { name: string; color: string; memberId?: string }[],
   features: Partial<Record<Feature, boolean>> = {},
 ): GameState {
   return {
@@ -26,7 +26,7 @@ export function newGame(
     hexes: Array.from({ length: hexCount(layout) }, (_, id) => ({ id, terrain: null, number: null })),
     buildings: {},
     robberHex: null,
-    players: players.map((p) => ({ name: p.name, color: p.color })),
+    players: players.map((p) => ({ name: p.name, color: p.color, ...(p.memberId ? { memberId: p.memberId } : {}) })),
     rollLog: [],
     roads: {},
     harbors: {},

@@ -80,7 +80,7 @@ Game Ledger sits beside your real Catan board, with your own dice and cards, and
 - Victory-point dev cards stay secret, as in the real game.
 
 ## Ending the game
-- **End game** (game master) asks for a confirmation that also records the winner. The points leader is suggested; pick someone else if victory-point cards decide it. Play stops, everyone sees the final standings, and Undo reopens the game.
+- **End game** (game master) asks for a confirmation that also records the winner. The points leader is suggested; pick someone else if victory-point cards decide it. Play stops and everyone sees the final standings. A finished game is final (no undo or reopening), and it is kept in [your group's history](../../FEATURES.md#groups-past-games-permanent-players-and-stats) with its stats.
 
 ## Deliberately left out
 - **Hands and the bank.** Players keep their cards secret, so the app doesn't count them, and the bank is treated as unlimited.

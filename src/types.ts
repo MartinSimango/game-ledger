@@ -30,6 +30,39 @@ export interface Building {
 export interface Player {
   name: string;
   color: string;
+  /** Set when this seat is a permanent player of a group, so their stats can be tracked. */
+  memberId?: string;
+}
+
+/** A permanent player: belongs to a group, and can be picked when starting any of its games. */
+export interface Member {
+  id: string;
+  name: string;
+  color: string;
+  /** Hidden from the picker but kept, because past games refer to them. */
+  archived?: boolean;
+}
+
+/** One player's result in a finished game. */
+export interface GamePlayerSummary {
+  memberId?: string;
+  name: string;
+  color: string;
+  /** Final points (Catan) or score (Scrabble). */
+  score: number;
+  won: boolean;
+  /** Numbers for the stats, named per game (e.g. `bingos`, `cards`). */
+  details: Record<string, number>;
+  /** Scrabble: their best word. */
+  bestWord?: string;
+}
+
+/** What a finished game boils down to. Kept with the game, so stats never need the whole game. */
+export interface GameSummary {
+  game: GameKind;
+  endedAt: number;
+  winner: number | null;
+  players: GamePlayerSummary[];
 }
 
 export interface RollEntry {
@@ -81,6 +114,10 @@ export interface GameState {
   version: 1;
   /** Which game this is. Missing = the hex-tile game. */
   game?: GameKind;
+  /** The group this game belongs to (its history and permanent players), if any. */
+  groupId?: string;
+  /** That group's name when the game started, so every device can show it. */
+  groupName?: string;
   /** Scrabble only. */
   scrabble?: ScrabbleData;
   /** Random id given to each new game, so devices can tell a different game from an update. */
@@ -111,7 +148,7 @@ export interface GameState {
   /** Undo-history copies only: how long the ledger was (the entries themselves aren't stored twice). */
   ledgerSize?: number;
   /** Set when the game master ends the game; play stops. Undo reopens it. */
-  ended?: { at: number; winner: number | null };
+  ended?: { at: number; winner: number | null; summary?: GameSummary };
 }
 
 export type LedgerKind =

@@ -49,7 +49,7 @@ Play on your real board with your own tiles. The game master (or whoever keeps s
 - The **Stats** tab shows each player's words, average, best play and bingos, plus a count of the tiles not yet on the board.
 
 ## Ending the game
-- **End game** asks for the tiles left on each rack and who went out. It takes those points off, gives them to the player who went out, and records the winner. Undo reopens the game.
+- **End game** asks for the tiles left on each rack and who went out. It takes those points off, gives them to the player who went out, and records the winner. A finished game is final, and it is kept in [your group's history](../../FEATURES.md#groups-past-games-permanent-players-and-stats) with its stats (average score, best play, bingos).
 
 ## The ledger
 - "Anna played QUIZ for 52 (QUIZ 52, +50 for using all seven tiles)", passes, exchanges, challenges, blank swaps and the final adjustments are all written down, and you can replay the board move by move. See [the shared features](../../FEATURES.md#ledger-and-replay).

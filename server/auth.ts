@@ -3,6 +3,12 @@ import { promisify } from 'node:util';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
+/**
+ * Stored in place of a password hash when the game master chose "no password": whoever can reach
+ * the server may then act on that game (or group). Meant for your own table, on your own network.
+ */
+export const OPEN_SECRET = 'open';
+
 /** Hash a password as "scrypt$<salt hex>$<hash hex>". */
 export async function hashSecret(secret: string): Promise<string> {
   const salt = randomBytes(16);
@@ -11,6 +17,7 @@ export async function hashSecret(secret: string): Promise<string> {
 }
 
 export async function verifySecret(secret: string | undefined | null, stored: string | null): Promise<boolean> {
+  if (stored === OPEN_SECRET) return true;
   if (!secret || !stored) return false;
   const [scheme, saltHex, hashHex] = stored.split('$');
   if (scheme !== 'scrypt' || !saltHex || !hashHex) return false;

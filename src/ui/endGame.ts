@@ -36,7 +36,7 @@ export function renderEndGameConfirm(state: GameState, winner: number | null): s
 }
 
 /** Shown to everyone once the game has ended. */
-export function renderGameOver(state: GameState, canEdit: boolean): string {
+export function renderGameOver(state: GameState, canEdit: boolean, archived = false): string {
   const w = state.ended?.winner ?? null;
   const winner = w !== null ? state.players[w] : undefined;
   const when = state.ended ? new Date(state.ended.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -44,6 +44,6 @@ export function renderGameOver(state: GameState, canEdit: boolean): string {
   <section class="panel game-over">
     <p class="eyebrow">Game over · ${escapeHtml(when)}</p>
     <h2 class="game-over-title">${winner ? `👑 <span class="swatch" style="--c:${winner.color}"></span>${escapeHtml(winner.name)} wins!` : 'The game has ended'}</h2>
-    <p class="muted">${canEdit ? 'Undo reopens the game, or start a New game.' : 'Thanks for playing. The ledger has the whole game, ready to replay.'}</p>
+    <p class="muted">${archived ? 'A finished game from your history: it can be looked at and replayed in the Ledger, never changed.' : canEdit ? 'This game is over and can’t be changed. The Ledger has all of it, and replays it. Start a New game when you’re ready.' : 'Thanks for playing. The ledger has the whole game, ready to replay.'}</p>
   </section>`;
 }

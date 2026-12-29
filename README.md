@@ -34,8 +34,9 @@ A 15×15 board for 2–4 players. Tap a square, type the new tiles, and see the 
 ## What every game has
 
 - A **ledger** everyone can read, and **replay and rewind** of the whole game.
-- A **game master** who enters the moves, with **invite links and a QR code** so players watch live on their own phones.
-- **Undo and redo**, **End game** with a recorded winner, and saving that survives a refresh.
+- A **game master** who enters the moves, with **invite links and a QR code** so players watch live on their own phones. Passwords are optional: skip them at your own table.
+- **Groups**: the game master's regulars, with a **history of finished games** to look back at, replay and rewind (finished games can't be changed), **permanent players** you pick when starting a game, and their **stats** (wins, Scrabble and Catan numbers, head to head).
+- **Undo and redo** while you play, **End game** with a recorded winner, and saving that survives a refresh.
 
 **[Features every game has →](docs/FEATURES.md)**
 
@@ -69,7 +70,7 @@ Open `http://<this computer's IP>:5173` (on macOS, `ipconfig getifaddr en0` prin
 
 - **Where games are saved:** `~/.game-ledger/game-ledger.db`. Set `GAME_LEDGER_DATA_DIR` to keep it somewhere else, for example `GAME_LEDGER_DATA_DIR=/data npm start`. An older `~/.hex-ledger` folder (and `HEX_LEDGER_DATA_DIR`) is moved or read automatically. The folder is created private to your user, because the file holds password hashes.
 - **Back up:** copy the folder while the server is stopped, or run `sqlite3 ~/.game-ledger/game-ledger.db ".backup backup.db"` while it's running. **Delete every game:** stop the server and remove the folder.
-- Passwords are stored salted and hashed (scrypt), and repeated wrong guesses are slowed down. The connection is plain HTTP, so it's meant for your own Wi-Fi at the table, not the internet.
+- Passwords are stored salted and hashed (scrypt), and repeated wrong guesses are slowed down. Passwords are optional for a game or a group; one without a password can be changed by anyone who knows its code, so skip them only at your own table. The connection is plain HTTP, so it's meant for your own Wi-Fi at the table, not the internet.
 - The password in an invite link sits after `#`, so it's never sent to the server or written to its logs, and it's removed from the address bar once you've joined.
 - Games saved before game masters existed show **Become the game master** the first time they're opened: set the two passwords and carry on with the same board.
 - **Coming from the Postgres version?** With the old database container still running, stop the server and run `npm run import:postgres -- postgres://settlers:settlers@127.0.0.1:5434/settlers`. It copies every game and its replay history into the SQLite file, and refuses to write into a folder that already has games.

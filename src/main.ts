@@ -39,15 +39,25 @@ import { currentPlayer as scrabbleTurn, isScrabble, newScrabbleGame, MAX_SCRABBL
 import { shuffleHarbors, shuffleMap, shuffleNumbers, shuffleTerrain } from './engine/random';
 import { frameVersions, type SavedVersion } from './replay';
 import { playerOutlooks } from './engine/stats';
-import { gameName } from './games';
+import { GAME_NAMES, gameName } from './games';
 import { local, session as tabStore } from './store';
-import { forgetGmPassword, type GameCreds, getCreds, knownGames, saveCreds, suggestPassword } from './identity';
+import {
+  forgetGmPassword, forgetGroup, type GameCreds, getCreds, getGroupCreds, knownGames, knownGroups, saveCreds, saveGroupCreds,
+  suggestPassword,
+} from './identity';
+import {
+  addLocalMember, archiveLocalGame, createLocalGroup, findLocalGame, getLocalGroup, localGames, localGroups, localMembers, updateLocalMember,
+} from './groups/local';
+import { withSummary } from './groups/summary';
 import * as api from './net/api';
 import { loadBackup, loadSession, saveBackup, saveSession } from './storage';
 import { connectGame, pushSession, setGmPassword, type SyncStatus } from './sync';
-import type { Feature, GameKind, GameState, HarborKind, LayoutId, RollEntry, Terrain } from './types';
+import type { Feature, GameKind, GameState, HarborKind, LayoutId, Member, RollEntry, Terrain } from './types';
 import { type BoardView, type Mode, renderBoard } from './ui/board';
-import { renderClaim, renderHome, renderJoinPassword, renderLoading, renderWho } from './ui/home';
+import { newGroupUI, renderGroup, renderGroupPassword, type GroupData } from './ui/group';
+import {
+  type PreviousGame, renderClaim, renderGroupChooser, renderHome, renderJoin, renderJoinPassword, renderLoading, renderPrevious, renderWho,
+} from './ui/home';
 import { copyText, fillQr, inviteLink, renderInvite } from './ui/invite';
 import {
   renderBackupBanner,
@@ -82,7 +92,7 @@ const root = document.querySelector<HTMLDivElement>('#app')!;
 
 // ── App state ───────────────────────────────────────────────────────────────
 
-type Screen = 'loading' | 'home' | 'setup' | 'password' | 'claim' | 'who' | 'game';
+type Screen = 'loading' | 'home' | 'groups' | 'previous' | 'join' | 'setup' | 'password' | 'claim' | 'who' | 'game' | 'group' | 'group-password';
 
 const app = {
   /** A sync server is reachable (otherwise the game lives on this device only). */
@@ -98,6 +108,10 @@ const app = {
   error: null as string | null,
   /** GM is setting up a new game in place of the current one (same code and passwords). */
   restarting: false,
+  /** This game is a finished one kept in a group's history (it can never be changed or reused). */
+  archived: false,
+  /** One-device version: looking at a finished game from the history, not the current one. */
+  viewingPast: false,
 };
 
 let session: Session | null = null;
@@ -108,6 +122,13 @@ const setup = {
   names: [...DEFAULT_NAMES],
   colors: [...PLAYER_COLORS],
   joinPassword: suggestPassword(),
+  /** The group the new game belongs to (online), or null. */
+  groupId: null as string | null,
+  /** No passwords for a game with no group: anyone who knows the code can join. */
+  noPasswords: local.get('no-passwords') === 'on',
+  /** Permanent players of that group (or of this device), and who sits in each seat (null = a guest). */
+  members: [] as Member[],
+  memberIds: [] as (string | null)[],
   features: { roads: true, harbors: true } as Record<Feature, boolean>,
   map: { random: false, terrain: true, numbers: true, harbors: true } as MapStart,
 };
@@ -148,7 +169,7 @@ let spin: number | null = null;
 const ROTATE_STEP = 15;
 
 /** Can this device change the game? Everyone on a device-only game; online only the game master. */
-const canEdit = () => !app.online || app.isGM;
+const canEdit = () => (!app.online || app.isGM) && !app.viewingPast;
 
 // ── Rotation (per device) ───────────────────────────────────────────────────
 
@@ -265,6 +286,7 @@ function syncScrabble3d(state: GameState, editable: boolean) {
 function redraw3dScrabble() {
   if (!session || !isScrabble(session.state) || ui.dim !== '3d' || !glOk) return;
   if (ui.view === 'ledger') syncScrabble3d(ledgerShown(session.state).shown, false);
+  else if (ui.view === 'view') syncScrabble3d(session.state, false);
   else syncScrabble3d(session.state, canEdit() && !gameEnded(session.state));
 }
 
@@ -413,19 +435,23 @@ function mapDoneNotice(state: GameState): string {
 
 function update(next: GameState) {
   if (!session || !canEdit() || next === session.state) return;
+  const wasEnded = gameEnded(session.state);
   session = commit(session, withLedger(session.state, next));
   persist();
+  // One device: a finished game goes into this device's history.
+  if (!app.online && !wasEnded && gameEnded(session.state) && session.state.groupId) archiveLocalGame(session);
 }
 
 /** Device-only games save locally; online games are saved on the server (game master only). */
 function persist() {
+  if (app.viewingPast) return; // a finished game from the history is never saved over the current one
   if (app.online) pushSession(session);
   else saveSession(session);
 }
 
 function describeShort(s: Session | null): string {
   if (!s) return 'not set up yet';
-  return `${gameName(s.state)} · ${s.state.players.length} players${isScrabble(s.state) ? '' : ` · ${s.state.hexes.length} hexes`}`;
+  return `${gameName(s.state)} · ${s.state.players.length} players`;
 }
 
 function describe(s: Session): string {
@@ -516,6 +542,318 @@ const syncHandlers = {
   },
 };
 
+// ── Groups: history of finished games, permanent players, stats ────────────
+
+const grp = {
+  id: null as string | null,
+  data: null as GroupData | null,
+  ui: newGroupUI(),
+};
+
+/** A group saved in this browser (the one-device version), or null if there's no such group. */
+function localGroupData(id: string): GroupData | null {
+  const g = getLocalGroup(id);
+  if (!g) return null;
+  return {
+    id: g.id,
+    name: g.name,
+    local: true,
+    members: localMembers(g.id),
+    games: localGames(g.id).map((x) => ({ id: x.id, endedAt: x.summary.endedAt, summary: x.summary })),
+  };
+}
+
+/** The game this device has open (to resume), with its group. */
+function currentGame(): { title: string; ended: boolean; group?: string } | undefined {
+  if (!session || app.viewingPast || (app.online && !app.gameId)) return undefined;
+  return { title: describeShort(session), ended: gameEnded(session.state), group: session.state.groupName };
+}
+
+/** The Previous games page: this device's games (with a server), or every finished game kept in the browser. */
+function previousGames(): PreviousGame[] {
+  if (app.online) {
+    return knownGames()
+      .filter((g) => !(session && g.id === app.gameId))
+      .map(({ id, creds }) => ({
+        href: `?game=${encodeURIComponent(id)}`,
+        title: creds.title ?? `Game ${id}`,
+        detail: `${creds.gmPassword !== undefined || creds.isGm ? 'Game master' : 'Player'} · code ${id}`,
+        group: creds.group,
+      }));
+  }
+  return localGroups()
+    .flatMap((g) => localGames(g.id).map((x) => ({ g, x })))
+    .sort((a, b) => b.x.summary.endedAt - a.x.summary.endedAt)
+    .map(({ g, x }) => {
+      const w = x.summary.winner;
+      return {
+        href: `?past=${encodeURIComponent(x.id)}`,
+        title: `${GAME_NAMES[x.summary.game]} · ${x.summary.players.length} players`,
+        detail: new Date(x.summary.endedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }),
+        group: g.name,
+        winner: w !== null ? x.summary.players[w]?.name : undefined,
+      };
+    });
+}
+
+/** Groups shown on the first screen, with a short line about each. */
+function homeGroups() {
+  if (!app.online) {
+    return localGroups().map((g) => {
+      const players = localMembers(g.id).filter((x) => !x.archived).length;
+      const games = localGames(g.id).length;
+      return { id: g.id, name: g.name, note: `${players} ${players === 1 ? 'player' : 'players'} · ${games} past ${games === 1 ? 'game' : 'games'}` };
+    });
+  }
+  return knownGroups().map((g) => ({ id: g.id, name: g.creds.name, open: g.creds.open }));
+}
+
+async function openGroup(id: string) {
+  grp.id = id;
+  grp.data = null;
+  grp.ui = newGroupUI();
+  if (!app.online) {
+    grp.data = localGroupData(id);
+    grp.ui.loading = false;
+    if (!grp.data) {
+      app.screen = 'home';
+      app.error = 'That group isn’t saved in this browser.';
+      return render();
+    }
+    app.screen = 'group';
+    return render();
+  }
+  if (!getGroupCreds(id)) {
+    // A group with no password needs no signing in.
+    try {
+      const info = await api.groupInfo(id);
+      if (!info.exists) {
+        app.screen = 'home';
+        app.error = `There's no group with the code "${id}".`;
+        return render();
+      }
+      if (info.open) saveGroupCreds(id, { name: info.name ?? 'Group', gmPassword: '', open: true });
+    } catch (err) {
+      app.screen = 'home';
+      app.error = (err as Error).message;
+      return render();
+    }
+  }
+  if (!getGroupCreds(id)) {
+    app.screen = 'group-password';
+    return render();
+  }
+  app.screen = 'group';
+  render();
+  await loadGroup();
+}
+
+async function loadGroup() {
+  const id = grp.id;
+  const creds = id ? getGroupCreds(id) : null;
+  if (!id || !creds) return;
+  try {
+    const ov = await api.groupOverview(id, creds.gmPassword);
+    grp.data = { id, name: ov.name, local: false, members: ov.members, games: ov.games.map((g) => ({ id: g.id, endedAt: g.endedAt, summary: g.summary })) };
+    saveGroupCreds(id, { name: ov.name, gmPassword: creds.gmPassword, open: creds.open });
+    grp.ui.error = null;
+  } catch (err) {
+    if (err instanceof api.ApiError && err.status === 403) {
+      forgetGroup(id);
+      app.screen = 'group-password';
+      app.error = "That game-master password doesn't work for this group.";
+    } else if (err instanceof api.ApiError && err.status === 404) {
+      forgetGroup(id);
+      app.screen = 'home';
+      app.error = `There's no group with the code "${id}".`;
+    } else grp.ui.error = (err as Error).message;
+  }
+  grp.ui.loading = false;
+  render();
+}
+
+/** Add, rename or retire a permanent player, on the server or on this device. */
+async function changeMember(
+  op: { add: { name: string; color: string } } | { id: string; patch: { name?: string; color?: string; archived?: boolean } },
+  groupId: string | null,
+): Promise<Member | null> {
+  grp.ui.error = null;
+  try {
+    if (!groupId) throw new Error('Pick a group first.');
+    if (!app.online) {
+      const res = 'add' in op ? addLocalMember(groupId, op.add.name, op.add.color) : updateLocalMember(groupId, op.id, op.patch);
+      if (typeof res === 'string') throw new Error(res);
+      return res;
+    }
+    const gid = groupId;
+    const creds = getGroupCreds(gid);
+    if (!creds) throw new Error('Sign in to the group first.');
+    const res = 'add' in op ? await api.addMember(gid, creds.gmPassword, op.add) : await api.updateMember(gid, creds.gmPassword, op.id, op.patch);
+    return res.member;
+  } catch (err) {
+    grp.ui.error = (err as Error).message;
+    return null;
+  }
+}
+
+async function refreshGroupMembers() {
+  if (grp.data?.local) grp.data = localGroupData(grp.data.id);
+  else await loadGroup();
+}
+
+function openPastGame(id: string) {
+  if (!grp.data) return;
+  if (grp.data.local) {
+    location.href = `?past=${encodeURIComponent(id)}`;
+    return;
+  }
+  const creds = getGroupCreds(grp.data.id);
+  if (!creds) return;
+  // The group's game-master password opens its games. Keep the game's own join password if this device has one
+  // (invite links must never carry the game-master password).
+  if (creds.open) saveCreds(id, { password: '', gmPassword: '', open: true, isGm: true });
+  else if (getCreds(id)?.password) saveCreds(id, { gmPassword: creds.gmPassword });
+  else saveCreds(id, { password: creds.gmPassword, gmPassword: creds.gmPassword });
+  location.href = `?game=${encodeURIComponent(id)}`;
+}
+
+/** One-device version: show a finished game from this device's history (read only). */
+function openLocalPast(id: string) {
+  const found = findLocalGame(id);
+  if (!found) {
+    app.screen = 'home';
+    app.error = 'That game isn’t saved in this browser any more.';
+    return render();
+  }
+  app.viewingPast = true;
+  app.isGM = true;
+  session = found.game.session;
+  ui.view = 'table';
+  ui.mode = 'view';
+  app.screen = 'game';
+  render();
+}
+
+// ── Setting up a game in a group ────────────────────────────────────────────
+
+/** Load the permanent players of the group chosen for the new game. */
+async function loadSetupMembers() {
+  if (!app.online) {
+    setup.members = setup.groupId ? localMembers(setup.groupId) : [];
+    return;
+  }
+  const id = setup.groupId;
+  const creds = id ? getGroupCreds(id) : null;
+  if (!id || !creds) {
+    setup.members = [];
+    return;
+  }
+  try {
+    setup.members = (await api.groupOverview(id, creds.gmPassword)).members;
+  } catch (err) {
+    setup.members = [];
+    app.error = (err as Error).message;
+  }
+  // Seats picked from another group's list no longer apply.
+  setup.memberIds = setup.memberIds.map((m) => (m && setup.members.some((x) => x.id === m) ? m : null));
+}
+
+/** Open the new-game screen, with the group (if any) and its players ready. */
+function enterSetup() {
+  app.error = null;
+  go('setup');
+  void loadSetupMembers().then(() => { if (app.screen === 'setup') render(); });
+}
+
+// ── Back and forward ────────────────────────────────────────────────────────
+// Every screen is a step in the browser's history, so the browser's Back button and the app's own
+// ← Back buttons do the same thing: return to the previous screen, wherever it was. Each history
+// entry remembers how many steps into the app it is (`depth`), even across page loads (opening a
+// game or a group page loads a new page), so ← Back only falls back to the start screen when there
+// is nothing earlier in the app to go back to.
+
+interface NavState { screen?: Screen; depth?: number }
+
+const navState = () => history.state as NavState | null;
+const depthNow = () => navState()?.depth ?? 0;
+
+/** The first time a page shows a screen: give its history entry a screen and a depth. */
+function markEntry() {
+  if (app.screen === 'loading') return;
+  const state = navState();
+  if (state?.screen) {
+    tabStore.set('nav-depth', String(state.depth ?? 0));
+    return;
+  }
+  // A page loaded from another of the app's pages is one step further in than the page it came from.
+  let fromApp = false;
+  try {
+    fromApp = !!document.referrer && new URL(document.referrer).origin === location.origin;
+  } catch {
+    fromApp = false;
+  }
+  const before = Number(tabStore.get('nav-depth') ?? '-1');
+  const depth = fromApp && before >= 0 ? before + 1 : 0;
+  history.replaceState({ screen: app.screen, depth } satisfies NavState, '', location.href);
+  tabStore.set('nav-depth', String(depth));
+}
+
+
+function screenUrl(screen: Screen): string {
+  switch (screen) {
+    case 'game':
+      if (app.online && app.gameId) return `?game=${encodeURIComponent(app.gameId)}`;
+      return app.viewingPast ? location.search : location.pathname;
+    case 'setup':
+      return '?setup';
+    case 'groups':
+    case 'previous':
+    case 'join':
+      return `?${screen}`;
+    case 'group':
+      return grp.id ? `?group=${encodeURIComponent(grp.id)}` : '?home';
+    default:
+      return '?home';
+  }
+}
+
+/** Show another screen, as a new step the browser can go back from. */
+function go(screen: Screen) {
+  if (screen !== 'setup') app.restarting = false;
+  if (screen !== 'game') {
+    stopReplay();
+    ui.showInvite = false;
+  }
+  app.screen = screen;
+  const depth = depthNow() + 1;
+  history.pushState({ screen, depth } satisfies NavState, '', screenUrl(screen));
+  tabStore.set('nav-depth', String(depth));
+  render();
+}
+
+/** ← Back: the previous screen in the browser's history, or the start screen if this is the first. */
+function goBack() {
+  if (depthNow() > 0) history.back();
+  else go('home');
+}
+
+window.addEventListener('popstate', (e) => {
+  const state = e.state as NavState | null;
+  const screen = state?.screen;
+  tabStore.set('nav-depth', String(state?.depth ?? 0));
+  // Anything we can't show from memory (another game, a group page) is simply loaded again.
+  if (!screen || screen === 'loading' || (screen === 'game' && !session) || (screen === 'group' && !grp.data)) {
+    location.reload();
+    return;
+  }
+  if (screen !== 'setup') app.restarting = false;
+  if (screen !== 'game') stopReplay();
+  ui.showInvite = false;
+  app.error = null;
+  app.screen = screen;
+  render();
+});
+
 // ── Start-up and routing ────────────────────────────────────────────────────
 
 async function boot() {
@@ -528,16 +866,36 @@ async function boot() {
     app.online = false;
   }
 
+  const params = new URLSearchParams(location.search);
   if (!app.online) {
     // No server (GitHub Pages, plain `vite`): one game on this device, you control it.
+    const groupParam = params.get('group');
+    if (groupParam) return void openGroup(groupParam);
+    if (params.has('groups') || params.has('previous')) {
+      session = loadSession();
+      app.isGM = true;
+      app.screen = params.has('groups') ? 'groups' : 'previous';
+      return render();
+    }
+    const past = params.get('past');
+    if (past) return openLocalPast(past);
     session = loadSession();
     app.isGM = true;
-    app.screen = session ? 'game' : 'setup';
+    app.screen = session && !params.has('home') ? 'game' : 'home';
     if (session) ui.mode = editModeFor(session.state);
     return render();
   }
 
-  const id = new URLSearchParams(location.search).get('game');
+  const groupParam = params.get('group');
+  if (groupParam) return void openGroup(groupParam);
+  for (const page of ['groups', 'previous', 'join'] as const) {
+    if (params.has(page)) {
+      app.screen = page;
+      return render();
+    }
+  }
+
+  const id = params.get('game');
   if (!id) {
     app.screen = 'home';
     return render();
@@ -546,7 +904,7 @@ async function boot() {
   const key = new URLSearchParams(location.hash.slice(1)).get('key');
   if (key) {
     saveCreds(id, { password: key });
-    history.replaceState(null, '', `?game=${encodeURIComponent(id)}`); // keep the password out of the address bar
+    history.replaceState(history.state, '', `?game=${encodeURIComponent(id)}`); // keep the password out of the address bar
   }
 
   try {
@@ -555,6 +913,7 @@ async function boot() {
       app.screen = 'claim';
       return render();
     }
+    if (info.open && !getCreds(id)?.open) saveCreds(id, { password: '', open: true }); // no password to ask for
   } catch (err) {
     app.screen = 'home';
     app.error = err instanceof api.ApiError && err.status === 404 ? `There's no game with the code "${id}".` : (err as Error).message;
@@ -562,7 +921,7 @@ async function boot() {
   }
 
   app.creds = getCreds(id);
-  if (!app.creds?.password) {
+  if (!app.creds?.password && !app.creds?.open) {
     app.screen = 'password';
     return render();
   }
@@ -574,7 +933,9 @@ async function connect() {
   const creds = (app.creds = getCreds(id)!);
   let initial: Session | null;
   try {
-    initial = await connectGame({ gameId: id, password: creds.password }, syncHandlers);
+    const joined = await connectGame({ gameId: id, password: creds.password }, syncHandlers);
+    initial = joined.session;
+    app.archived = joined.archived;
   } catch (err) {
     if (err instanceof api.ApiError && err.status === 401) {
       app.screen = 'password';
@@ -587,11 +948,11 @@ async function connect() {
   }
 
   app.isGM = false;
-  if (creds.gmPassword) {
+  if (creds.gmPassword || creds.isGm) {
     try {
-      await api.checkGm(id, creds.gmPassword);
+      await api.checkGm(id, creds.gmPassword ?? '');
       app.isGM = true;
-      setGmPassword(creds.gmPassword);
+      setGmPassword(creds.gmPassword ?? '');
     } catch {
       forgetGmPassword(id);
     }
@@ -600,7 +961,7 @@ async function connect() {
   session = initial;
   app.me = creds.playerIndex ?? null;
   if (session && app.me !== null && app.me >= session.state.players.length) app.me = null;
-  saveCreds(id, { title: describeShort(session) });
+  saveCreds(id, { title: describeShort(session), group: session?.state.groupName });
   ui.mode = app.isGM && session ? editModeFor(session.state) : 'view';
   if (ui.mode === 'map' && session) selectHex(nextIncompleteHex(session.state, -1));
   const top = session?.state.rollLog[0];
@@ -619,12 +980,30 @@ async function connect() {
 
 function render() {
   document.title = app.screen === 'game' && session ? `${gameName(session.state)} · Game Ledger` : 'Game Ledger';
+  markEntry();
   switch (app.screen) {
     case 'loading':
       root.innerHTML = renderLoading();
       return;
-    case 'home':
-      root.innerHTML = renderHome(knownGames(), app.error);
+    case 'home': {
+      const cur = currentGame();
+      root.innerHTML = renderHome(app.error, { online: app.online, current: cur && { ...cur, title: cur.group ? `${cur.title} · ${cur.group}` : cur.title } });
+      return;
+    }
+    case 'groups':
+      root.innerHTML = renderGroupChooser(homeGroups(), app.error, { online: app.online });
+      return;
+    case 'previous':
+      root.innerHTML = renderPrevious(previousGames(), homeGroups(), { online: app.online, current: currentGame() });
+      return;
+    case 'join':
+      root.innerHTML = renderJoin(app.error);
+      return;
+    case 'group':
+      root.innerHTML = renderGroup(grp.data, grp.ui);
+      return;
+    case 'group-password':
+      root.innerHTML = renderGroupPassword(grp.id ?? '', app.error);
       return;
     case 'password':
       root.innerHTML = renderJoinPassword(app.gameId ?? '', app.error);
@@ -639,7 +1018,7 @@ function render() {
       return;
     case 'who':
       root.innerHTML = session
-        ? renderWho(session.state, { gameId: app.gameId ?? '', isGM: app.isGM, me: app.creds?.playerIndex === undefined ? undefined : app.me, error: app.error })
+        ? renderWho(session.state, { gameId: app.gameId ?? '', isGM: app.isGM, me: app.creds?.playerIndex === undefined ? undefined : app.me, error: app.error, open: !!app.creds?.open })
         : renderLoading();
       return;
     case 'game':
@@ -651,6 +1030,15 @@ function render() {
 function syncResult() {
   const top = session?.state.rollLog[0];
   ui.result = top ? rollResult(top) : null;
+}
+
+/** Where the game master finds this game's group history (past games, permanent players, stats). */
+function historyHref(): string | null {
+  if (!session) return null;
+  const gid = session.state.groupId;
+  if (!gid) return null;
+  if (!app.online) return getLocalGroup(gid) ? `?group=${encodeURIComponent(gid)}` : null;
+  return app.isGM ? `?group=${encodeURIComponent(gid)}` : null;
 }
 
 function renderGame() {
@@ -670,7 +1058,10 @@ function renderGame() {
       syncStatus: renderSyncStatus(sync.status, sync.clients),
       view: ui.view,
       canEnd: !!session && gameStarted(session.state) && !gameEnded(session.state),
-      gameName: session ? gameName(session.state) : undefined,
+      gameName: session ? `${gameName(session.state)}${session.state.groupName ? ` · ${session.state.groupName}` : ''}` : undefined,
+      ended: !!session && gameEnded(session.state),
+      archived: app.archived || app.viewingPast,
+      historyHref: historyHref(),
     })}
     ${ui.backup && app.isGM ? renderBackupBanner(ui.backup) : ''}`;
 
@@ -682,6 +1073,12 @@ function renderGame() {
   if (isScrabble(state)) return renderScrabbleGame(header, state);
   if (ui.view === 'stats') {
     root.innerHTML = header + renderStats(state, me);
+    return;
+  }
+  if (ui.view === 'view') {
+    root.innerHTML = header + renderViewPage(state);
+    animateSpin();
+    if (ui.dim === '3d' && glOk) sync3d(state, { mode: 'view', highlightRoll: null, myBest: me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [] });
     return;
   }
   if (ui.view === 'ledger') {
@@ -705,7 +1102,6 @@ function renderGame() {
       <div class="col-board">
         <div class="board-wrap">
           ${show3d ? '<div class="board3d-slot"></div>' : renderBoard(state, boardView(myBest))}
-          ${boardTools(show3d, ui.dim === '3d' && editingMap)}
         </div>
         ${ended ? '' : edit ? renderToolbar(state, ui) : viewerNote(myBest)}
       </div>
@@ -713,7 +1109,7 @@ function renderGame() {
         ${editingMap
           // Editing the map: the board gets the room, the editor sits beside it.
           ? `${gameStarted(state) ? '' : renderStartCard(state)}${renderMapEditor(state, ui)}`
-          : `${ended ? renderGameOver(state, canEdit()) : ''}${edit ? (gameStarted(state) ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : renderStartCard(state)) : ''}
+          : `${ended ? renderGameOver(state, canEdit(), app.archived || app.viewingPast) : ''}${edit ? (gameStarted(state) ? renderDicePad(ui.result?.roll ?? null, ui.pendingRoll, ui.confirmRolls) : renderStartCard(state)) : ''}
         ${ended ? '' : renderResult(state, ui, me, myBest, edit) || (edit ? '' : '<section class="panel waiting"><p class="muted">Waiting for the next roll…</p></section>')}
         ${renderScoreboard(state, { isGM: edit, me })}
         ${renderLog(state)}`}
@@ -751,6 +1147,11 @@ function renderScrabbleGame(header: string, state: GameState) {
     root.innerHTML = header + renderScrabbleStats(state, me);
     return;
   }
+  if (ui.view === 'view') {
+    root.innerHTML = header + renderViewPage(state);
+    redraw3dScrabble();
+    return;
+  }
   if (ui.view === 'ledger') {
     root.innerHTML = header + renderLedgerView(state, me);
     redraw3dScrabble();
@@ -766,13 +1167,12 @@ function renderScrabbleGame(header: string, state: GameState) {
     <main class="table scrabble">
       <div class="col-board">
         <div class="board-wrap sb-wrap">
-          ${scrabbleTools(show3d)}
           ${show3d ? '<div class="board3d-slot"></div>' : renderScrabbleBoard(state, { editable: edit, ui: edit ? sbUi : null, rotation: ui.sbRotation })}
         </div>
         ${edit || ended ? '' : `<p class="hint">${ui.notice ? `<strong>${escapeHtml(ui.notice)}</strong> ` : ''}${escapeHtml(turn?.name ?? 'Someone')} is up. Only the game master enters words.</p>`}
       </div>
       <div class="col-side">
-        ${ended ? renderGameOver(state, canEdit()) : ''}
+        ${ended ? renderGameOver(state, canEdit(), app.archived || app.viewingPast) : ''}
         ${edit ? renderMovePanel(state, sbUi) : ''}
         ${renderScrabbleScoreboard(state, me)}
         ${renderRecent(state)}
@@ -782,6 +1182,27 @@ function renderScrabbleGame(header: string, state: GameState) {
     ${edit && sbUi.end ? renderScrabbleEnd(state, sbUi.end) : ''}`;
   if (ui.showInvite) void fillQr(currentInviteLink());
   if (show3d) syncScrabble3d(state, edit);
+}
+
+/** The View tab: turn the board, tilt it, or switch to 3D. Only this device's screen changes. */
+function renderViewPage(state: GameState): string {
+  const word = isScrabble(state);
+  const show3d = ui.dim === '3d' && glOk;
+  const myBest = app.me !== null && !word ? playerOutlooks(state)[app.me]?.bestRolls ?? [] : [];
+  const board = show3d
+    ? '<div class="board3d-slot"></div>'
+    : word ? renderScrabbleBoard(state, { editable: false, rotation: ui.sbRotation }) : renderBoard(state, boardView(myBest));
+  return `
+    <main class="view-page">
+      <section class="panel view-intro">
+        <h2>Board view <small>only on this device</small></h2>
+        <p class="muted">Turn the board so it matches where you sit at the table${word ? '' : ', tilt it to match how it looks from your seat'}, or switch to 3D. Nobody else’s screen changes. ${show3d ? 'In 3D, drag the board to turn it and pinch or scroll to zoom.' : ''}</p>
+      </section>
+      <div class="board-wrap${word ? ' sb-wrap' : ''} view-wrap">
+        <div class="view-tools">${word ? scrabbleTools(show3d) : boardTools(show3d)}</div>
+        ${board}
+      </div>
+    </main>`;
 }
 
 function viewerNote(myBest: number[]): string {
@@ -802,7 +1223,7 @@ function currentInviteLink(): string {
 function boardView(myBest: number[] = []): BoardView {
   const highlight = ui.result && ui.result.roll !== 7 && !(canEdit() && ui.mode === 'map') ? ui.result.roll : null;
   return {
-    mode: canEdit() && !(session && gameEnded(session.state)) ? ui.mode : 'view',
+    mode: canEdit() && ui.view !== 'view' && !(session && gameEnded(session.state)) ? ui.mode : 'view',
     selectedHex: canEdit() && ui.mode === 'map' ? ui.selectedHex : null,
     highlightRoll: highlight,
     rotation: ui.rotation,
@@ -847,7 +1268,7 @@ const replay = {
 };
 const REPLAY_STEP_MS = 1200;
 
-const canReplay = () => app.online && !!app.gameId && !!app.creds?.password;
+const canReplay = () => app.online && !!app.gameId && (!!app.creds?.password || !!app.creds?.open);
 
 function stopReplay() {
   if (replay.playing) clearInterval(replay.playing);
@@ -927,7 +1348,7 @@ function toggleReplayPlay() {
 
 /** Game master: make the replayed point the live game again (an undoable change, written in the ledger). */
 async function rewindToReplay() {
-  if (!session || !canEdit() || replay.index === null) return;
+  if (!session || !canEdit() || gameEnded(session.state) || replay.index === null) return;
   const index = replay.index;
   const past = replayState(index);
   const entry = session.state.ledger?.[index];
@@ -972,17 +1393,15 @@ function renderLedgerView(live: GameState, me: number | null): string {
       loading: replay.loading,
       error: replay.error,
       caption: entry ? entryText(entry, live.players) : 'Nothing has happened yet.',
-      canRewind: canEdit(),
+      canRewind: canEdit() && !gameEnded(live),
     })
     : '<p class="hint">Replay needs the sync server (play together on your network). The ledger still records everything.</p>';
   return `
     <main class="table ledger-view">
       <div class="col-board">
         <div class="board-wrap${word ? ' sb-wrap' : ''}">
-          ${word ? scrabbleTools(ui.dim === '3d' && glOk) : ''}
           ${word ? (ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderScrabbleBoard(shown, { editable: false, rotation: ui.sbRotation }))
             : ui.dim === '3d' && glOk ? '<div class="board3d-slot"></div>' : renderLedgerBoard()}
-          ${word ? '' : boardTools(ui.dim === '3d' && glOk)}
         </div>
         ${replayBar}
       </div>
@@ -1013,7 +1432,16 @@ function doRoll(roll: number) {
 // ── Forms ───────────────────────────────────────────────────────────────────
 
 function setupExtras() {
-  return { features: setup.features, map: setup.map, separateRed: ui.separateRed, game: setup.game };
+  const groups = homeGroups();
+  return {
+    features: setup.features, map: setup.map, separateRed: ui.separateRed, game: setup.game,
+    groups,
+    groupId: setup.groupId,
+    lockedGroup: app.restarting && setup.groupId ? groups.find((g) => g.id === setup.groupId)?.name ?? 'its group' : undefined,
+    noPasswords: setup.noPasswords,
+    members: setup.members,
+    memberIds: setup.memberIds,
+  };
 }
 
 function setSeparateRed(on: boolean) {
@@ -1046,6 +1474,30 @@ function readSetupForm(form: HTMLFormElement) {
   }
   const pw = data.get('password');
   if (typeof pw === 'string') setup.joinPassword = pw;
+  if (form.querySelector('input[name="noPasswords"]')) {
+    setup.noPasswords = data.has('noPasswords');
+    local.set('no-passwords', setup.noPasswords ? 'on' : 'off');
+  }
+  if (form.querySelector('select[name="group"]')) {
+    const next = String(data.get('group') ?? '') || null;
+    if (next !== setup.groupId) {
+      setup.groupId = next;
+      setup.members = [];
+      setup.memberIds = [];
+      void loadSetupMembers().then(() => { if (app.screen === 'setup') render(); });
+    }
+  }
+  for (let i = 0; i < setup.count; i++) {
+    if (!form.querySelector(`select[name="member${i}"]`)) continue;
+    const next = String(data.get(`member${i}`) ?? '') || null;
+    const prev = setup.memberIds[i] ?? null;
+    setup.memberIds[i] = next;
+    const member = next ? setup.members.find((m) => m.id === next) : undefined;
+    if (member && next !== prev) {
+      setup.names[i] = member.name;
+      setup.colors[i] = member.color;
+    }
+  }
   if (form.querySelector('input[name="roads"]')) {
     setup.features = { roads: data.has('roads'), harbors: data.has('harbors') };
   }
@@ -1067,10 +1519,10 @@ function readSetupForm(form: HTMLFormElement) {
     : Math.min(Math.max(count, def.minPlayers), def.maxPlayers);
 }
 
-function readPasswords(form: HTMLFormElement): { password: string; gmPassword: string } | string {
+function readPasswords(form: HTMLFormElement, groupGm?: string): { password: string; gmPassword: string } | string {
   const data = new FormData(form);
   const password = String(data.get('password') ?? '').trim();
-  const gmPassword = String(data.get('gmPassword') ?? '').trim();
+  const gmPassword = groupGm ?? String(data.get('gmPassword') ?? '').trim();
   if (!password || !gmPassword) return 'Fill in both passwords.';
   if (password === gmPassword) return "The game-master password must be different from the join password, or players could take control.";
   return { password, gmPassword };
@@ -1095,34 +1547,55 @@ async function onSubmit(form: HTMLFormElement) {
   switch (form.id) {
     case 'setup-form': {
       readSetupForm(form);
+      const members = setup.groupId ? setup.memberIds : [];
       const players = Array.from({ length: setup.count }, (_, i) => ({
         name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
         color: setup.colors[i],
+        ...(members[i] ? { memberId: members[i]! } : {}),
       }));
-      const created = setup.game === 'scrabble'
-        ? addEntries(newScrabbleGame(players), [{ kind: 'created', text: `Scrabble game started for ${players.length} players` }])
-        : addEntries(newGame(setup.layout, players, setup.features), [
-          { kind: 'created', text: `New Catan game for ${players.length} players on the ${setup.layout === 'base' ? 'standard' : '5–6 player'} board` },
-        ]);
+      const groupId = setup.groupId;
+      const base = setup.game === 'scrabble' ? newScrabbleGame(players) : newGame(setup.layout, players, setup.features);
+      const groupName = groupId ? homeGroups().find((g) => g.id === groupId)?.name ?? session?.state.groupName : undefined;
+      const created = addEntries({ ...base, ...(groupId ? { groupId, ...(groupName ? { groupName } : {}) } : {}) }, [
+        setup.game === 'scrabble'
+          ? { kind: 'created', text: `Scrabble game started for ${players.length} players` }
+          : { kind: 'created', text: `New Catan game for ${players.length} players on the ${setup.layout === 'base' ? 'standard' : '5–6 player'} board` },
+      ]);
       const fresh: Session = { state: setup.game === 'scrabble' ? created : withLedger(created, dealNewMap(created)), history: [], future: [] };
 
       if (!app.online) {
         session = fresh;
+        app.viewingPast = false;
         persist();
       } else if (app.restarting && session) {
-        // New game in place: same code and passwords; the old game stays one undo away.
-        session = { state: fresh.state, history: [session.state], future: [] };
+        // New game in place: same code and passwords. A finished game is archived by the server (and stays in the
+        // group's history); one abandoned halfway stays one undo away.
+        session = { state: fresh.state, history: gameEnded(session.state) ? [] : [session.state], future: [] };
         persist();
         app.restarting = false;
       } else {
-        const pw = readPasswords(form);
-        if (typeof pw === 'string') {
-          app.error = pw;
+        const group = setup.groupId ? getGroupCreds(setup.groupId) : null;
+        if (setup.groupId && !group) {
+          app.error = 'Sign in to that group first (Home → Your groups).';
           return render();
         }
+        // No passwords at all when the group has none, or when the game master chose to skip them.
+        const open = group ? !!group.open : setup.noPasswords;
+        let pw: { password: string; gmPassword: string } | string = { password: '', gmPassword: '' };
+        if (!open) {
+          pw = readPasswords(form, group?.gmPassword);
+          if (typeof pw === 'string') {
+            app.error = pw;
+            return render();
+          }
+        }
         try {
-          const { id } = await api.createGame(pw.password, pw.gmPassword, fresh);
-          saveCreds(id, { password: pw.password, gmPassword: pw.gmPassword, title: describeShort(fresh) });
+          const { id } = await api.createGame(open
+            ? { session: fresh, groupId: setup.groupId, open: true }
+            : { session: fresh, groupId: setup.groupId, password: pw.password, gmPassword: pw.gmPassword });
+          saveCreds(id, open
+            ? { password: '', gmPassword: '', open: true, isGm: true, title: describeShort(fresh), group: fresh.state.groupName }
+            : { password: pw.password, gmPassword: pw.gmPassword, title: describeShort(fresh), group: fresh.state.groupName });
           tabStore.set('just-created', id);
           location.href = `?game=${encodeURIComponent(id)}`;
         } catch (err) {
@@ -1131,9 +1604,92 @@ async function onSubmit(form: HTMLFormElement) {
         }
         return;
       }
-      Object.assign(ui, { mode: editModeFor(session!.state), result: null, selectedPlayer: 0, notice: null, pendingRoll: null, scrabble: newScrabbleUI() });
+      setup.memberIds = [];
+      Object.assign(ui, { mode: editModeFor(session!.state), view: 'table', result: null, selectedPlayer: 0, notice: null, pendingRoll: null, scrabble: newScrabbleUI() });
       if (ui.mode === 'map' && !isScrabble(session!.state)) selectHex(nextIncompleteHex(session!.state, -1));
+      // The game takes the place of its setup step, so Back from the game goes to where you started from.
       app.screen = 'game';
+      history.replaceState({ screen: 'game', depth: depthNow() } satisfies NavState, '', screenUrl('game'));
+      return render();
+    }
+
+    case 'group-create-form': {
+      const data = new FormData(form);
+      const name = String(data.get('name') ?? '').trim();
+      const gmPassword = String(data.get('gmPassword') ?? '');
+      if (!app.online) {
+        const made = createLocalGroup(name);
+        if (typeof made === 'string') {
+          app.error = made;
+          return render();
+        }
+        location.href = `?group=${encodeURIComponent(made.id)}`;
+        return;
+      }
+      const open = data.has('noPassword');
+      if (!open && gmPassword.length < 4) {
+        app.error = 'Choose a game-master password of at least 4 characters, or tick No password.';
+        return render();
+      }
+      try {
+        const { id } = await api.createGroup(name, open ? null : gmPassword);
+        saveGroupCreds(id, { name, gmPassword: open ? '' : gmPassword, open });
+        location.href = `?group=${encodeURIComponent(id)}`;
+      } catch (err) {
+        app.error = (err as Error).message;
+        render();
+      }
+      return;
+    }
+
+    case 'group-open-form': {
+      const data = new FormData(form);
+      const id = String(data.get('code') ?? '').trim().toLowerCase();
+      const gmPassword = String(data.get('gmPassword') ?? '');
+      try {
+        const { name, open } = await api.groupAuth(id, gmPassword);
+        saveGroupCreds(id, { name, gmPassword: open ? '' : gmPassword, open });
+        location.href = `?group=${encodeURIComponent(id)}`;
+      } catch (err) {
+        app.error = err instanceof api.ApiError && err.status === 404 ? `There's no group with the code "${id}".` : (err as Error).message;
+        render();
+      }
+      return;
+    }
+
+    case 'group-password-form': {
+      const gmPassword = String(new FormData(form).get('gmPassword') ?? '');
+      const id = grp.id;
+      if (!id) return;
+      try {
+        const { name, open } = await api.groupAuth(id, gmPassword);
+        saveGroupCreds(id, { name, gmPassword: open ? '' : gmPassword, open });
+        app.error = null;
+        app.screen = 'group';
+        grp.ui = newGroupUI();
+        render();
+        await loadGroup();
+      } catch (err) {
+        app.error = (err as Error).message;
+        render();
+      }
+      return;
+    }
+
+    case 'member-add':
+    case 'member-edit': {
+      const data = new FormData(form);
+      const name = String(data.get('name') ?? '');
+      const color = String(data.get('color') ?? '#888888');
+      const memberId = String(data.get('memberId') ?? '');
+      const gid = grp.data?.local ? null : grp.id;
+      const res = form.id === 'member-add'
+        ? await changeMember({ add: { name, color } }, gid)
+        : await changeMember({ id: memberId, patch: { name, color } }, gid);
+      if (res) {
+        grp.ui.notice = form.id === 'member-add' ? `${res.name} added.` : `${res.name} saved.`;
+        await refreshGroupMembers();
+      }
       return render();
     }
 
@@ -1408,7 +1964,7 @@ root.addEventListener('keydown', (e) => {
 // Shortcuts outside text boxes: ⌘Z / ⇧⌘Z (Ctrl on Windows/Linux), Enter / Esc for a pending roll.
 document.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement;
-  if (target.closest('input, textarea, select') || !session || !canEdit() || app.screen !== 'game') return;
+  if (target.closest('input, textarea, select') || !session || !canEdit() || app.screen !== 'game' || gameEnded(session.state)) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z') {
     e.preventDefault();
@@ -1452,6 +2008,7 @@ root.addEventListener('click', (e) => {
   // Clicks inside a dialog shouldn't reach the backdrop that closes it.
   const stop = target.closest('[data-stop]');
   if (stop && el.contains(stop)) return;
+  if (el instanceof HTMLAnchorElement) e.preventDefault(); // links that act in place, like Minimise
   runAction(el.dataset);
 });
 
@@ -1472,11 +2029,93 @@ function runAction(d: ActionData) {
   // Screens that don't need a game loaded.
   switch (d.action) {
     case 'go-create':
-      app.error = null;
       app.restarting = false;
       setup.joinPassword = suggestPassword();
-      app.screen = 'setup';
+      setup.groupId = null;
+      setup.members = [];
+      setup.memberIds = [];
+      return enterSetup();
+    case 'minimise':
+      // Leave the game running and go back to wherever you came from; it can be resumed from the start screen.
+      if (!session) return;
+      app.error = null;
+      return goBack();
+    case 'resume-game':
+      if (!session) return;
+      return go('game');
+    case 'home-start': {
+      // From the group screen: start a game in the chosen group (or none).
+      app.restarting = false;
+      app.viewingPast = false;
+      const group = d.group || null;
+      if (!app.online) {
+        // One device holds one game: starting another replaces the one in progress.
+        const current = loadSession();
+        if (current && !gameEnded(current.state) && !confirm('You have a game in progress on this device. Starting a new one replaces it.\n\nPress Cancel to go back and resume it instead.')) return;
+      }
+      setup.groupId = group;
+      setup.joinPassword = suggestPassword();
+      setup.members = [];
+      setup.memberIds = [];
+      return enterSetup();
+    }
+    case 'take-gm': {
+      if (!app.gameId || !app.creds?.open) return;
+      saveCreds(app.gameId, { isGm: true, gmPassword: '' });
+      app.isGM = true;
+      setGmPassword('');
+      app.screen = 'game';
+      if (session) ui.mode = editModeFor(session.state);
       return render();
+    }
+    case 'group-tab':
+      grp.ui.tab = d.tab === 'players' || d.tab === 'stats' ? d.tab : 'games';
+      grp.ui.error = null;
+      grp.ui.notice = null;
+      return render();
+    case 'stats-select':
+      grp.ui.selected = d.id ?? null;
+      return render();
+    case 'group-open-game':
+      return openPastGame(d.id ?? '');
+    case 'member-archive': {
+      const res = (changeMember({ id: d.id ?? '', patch: { archived: d.archived === '1' } }, grp.data?.local ? null : grp.id));
+      return void res.then(async (m) => {
+        if (m) {
+          grp.ui.notice = d.archived === '1' ? `${m.name} retired. Their past games and stats are kept.` : `${m.name} is back.`;
+          await refreshGroupMembers();
+        }
+        render();
+      });
+    }
+    case 'group-new-game': {
+      if (!grp.data) return;
+      if (grp.data.local) {
+        const current = loadSession();
+        if (current && !gameEnded(current.state) && !confirm('Start a new game? The current board will be cleared.')) return;
+      }
+      setup.groupId = grp.data.id;
+      app.restarting = false;
+      app.viewingPast = false;
+      setup.joinPassword = suggestPassword();
+      setup.members = [];
+      setup.memberIds = [];
+      return enterSetup();
+    }
+    case 'member-from-setup': {
+      const form = root.querySelector<HTMLFormElement>('#setup-form');
+      if (form) readSetupForm(form);
+      const i = Number(d.index);
+      const name = setup.names[i]?.trim();
+      if (!name) return;
+      return void changeMember({ add: { name, color: setup.colors[i] } }, setup.groupId).then((m) => {
+        if (m) {
+          setup.members = [...setup.members, m];
+          setup.memberIds[i] = m.id;
+        } else app.error = grp.ui.error;
+        render();
+      });
+    }
     case 'be-player':
       app.me = d.player === 'none' ? null : Number(d.player);
       if (app.gameId) saveCreds(app.gameId, { playerIndex: app.me });
@@ -1488,9 +2127,11 @@ function runAction(d: ActionData) {
       app.screen = 'who';
       return render();
     case 'cancel-restart':
-      app.restarting = false;
-      app.screen = 'game';
-      return render();
+    case 'back':
+      return goBack();
+    case 'go-screen':
+      app.error = null;
+      return go(d.screen === 'groups' || d.screen === 'previous' || d.screen === 'join' ? d.screen : 'home');
     case 'open-invite':
       ui.showInvite = true;
       return render();
@@ -1507,7 +2148,7 @@ function runAction(d: ActionData) {
       return;
     }
     case 'view':
-      ui.view = d.view === 'stats' || d.view === 'ledger' ? d.view : 'table';
+      ui.view = d.view === 'stats' || d.view === 'ledger' || d.view === 'view' ? d.view : 'table';
       if (ui.view !== 'ledger') stopReplay();
       window.scrollTo({ top: 0 });
       return render();
@@ -1552,7 +2193,8 @@ function runAction(d: ActionData) {
   const state = session.state;
   ui.notice = null;
   // Once the game has ended only undo/redo (to reopen it) and starting afresh still work.
-  if (gameEnded(state) && !['undo', 'redo', 'new-game', 'open-invite'].includes(d.action ?? '')) return;
+  // A finished game is final: only starting the next one is possible. A finished game in the history can't start anything.
+  if (gameEnded(state) && (app.archived || !['new-game'].includes(d.action ?? ''))) return;
   if (d.action?.startsWith('sb-')) {
     handleScrabbleAction(d, scrabbleCtx);
     return;
@@ -1570,7 +2212,7 @@ function runAction(d: ActionData) {
       break;
     case 'confirm-end-game':
       if (!ui.endGame) break;
-      update(endGame(state, ui.endGame.winner));
+      update(withSummary(endGame(state, ui.endGame.winner)));
       ui.endGame = null;
       ui.rollEntry = null;
       ui.result = null;
@@ -1588,21 +2230,24 @@ function runAction(d: ActionData) {
       break;
 
     case 'new-game':
+      if (app.archived) break;
       setup.game = state.game ?? 'catan';
       setup.layout = state.layout;
       setup.count = state.players.length;
       state.players.forEach((p, i) => { setup.names[i] = p.name; setup.colors[i] = p.color; });
+      setup.groupId = state.groupId ?? null;
+      setup.memberIds = state.players.map((p) => p.memberId ?? null);
+      setup.members = [];
       if (app.online) {
         app.restarting = true;
       } else {
-        if (!confirm('Start a new game? The current board will be cleared.')) return;
+        if (!gameEnded(state) && !confirm('Start a new game? The current board will be cleared.')) return;
         session = null;
         persist();
       }
       ui.result = null;
-      app.error = null;
-      app.screen = 'setup';
-      break;
+      enterSetup();
+      return;
 
     case 'mode':
       ui.mode = d.mode as Mode;

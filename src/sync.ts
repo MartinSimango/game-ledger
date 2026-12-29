@@ -35,13 +35,13 @@ let inFlight = false;
 let pending: Session | null = null;
 
 /** Join the game and start receiving updates. Throws ApiError (401 wrong password, 404 no game…). */
-export async function connectGame(c: Conn, h: SyncHandlers): Promise<Session | null> {
+export async function connectGame(c: Conn, h: SyncHandlers): Promise<{ session: Session | null; archived: boolean }> {
   handlers = h;
   const snapshot = await joinGame(c.gameId, c.password);
   conn = c;
   version = snapshot.version;
   openEvents();
-  return snapshot.session;
+  return { session: snapshot.session, archived: !!snapshot.archived };
 }
 
 export function setGmPassword(gmPassword: string | undefined) {
@@ -73,14 +73,14 @@ function openEvents() {
 
 /** Save the game (game master only). Bursts of changes collapse into one request. */
 export function pushSession(session: Session | null) {
-  if (!conn?.gmPassword || !session) return;
+  if (conn?.gmPassword === undefined || !session) return;
   pending = session;
   if (!inFlight) void flush();
 }
 
 async function flush() {
   inFlight = true;
-  while (pending && conn?.gmPassword) {
+  while (pending && conn?.gmPassword !== undefined) {
     const session = pending;
     pending = null;
     try {

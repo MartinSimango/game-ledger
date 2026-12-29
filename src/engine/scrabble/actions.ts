@@ -14,7 +14,7 @@ export const MAX_SCRABBLE_PLAYERS = 4;
 
 export const isScrabble = (s: GameState) => s.game === 'scrabble';
 
-export function newScrabbleGame(players: { name: string; color: string }[]): GameState {
+export function newScrabbleGame(players: { name: string; color: string; memberId?: string }[]): GameState {
   return { ...newGame('base', players), game: 'scrabble', scrabble: { turns: [] }, started: true, mapLocked: true };
 }
 

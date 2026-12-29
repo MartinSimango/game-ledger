@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AttemptLimiter, hashSecret, isValidGameId, newGameId, verifySecret } from '../server/auth';
+import { AttemptLimiter, hashSecret, isValidGameId, newGameId, OPEN_SECRET, verifySecret } from '../server/auth';
 
 describe('server auth helpers', () => {
   it('hashes passwords with a salt and verifies them', async () => {
@@ -31,5 +31,20 @@ describe('server auth helpers', () => {
     lim.fail('x', 0);
     lim.succeed('x');
     expect(lim.blocked('x', 1)).toBe(false);
+  });
+});
+
+describe('open (no password)', () => {
+  it('an open record accepts anything, including nothing', async () => {
+    expect(await verifySecret('whatever', OPEN_SECRET)).toBe(true);
+    expect(await verifySecret('', OPEN_SECRET)).toBe(true);
+    expect(await verifySecret(undefined, OPEN_SECRET)).toBe(true);
+  });
+  it('a real hash still needs the right password, and nothing is open by accident', async () => {
+    const hash = await hashSecret('right');
+    expect(await verifySecret('right', hash)).toBe(true);
+    expect(await verifySecret('', hash)).toBe(false);
+    expect(await verifySecret('right', null)).toBe(false);
+    expect(await verifySecret('open', hash)).toBe(false);
   });
 });

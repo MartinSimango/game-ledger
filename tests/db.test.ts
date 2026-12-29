@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -99,10 +100,10 @@ describe('games', () => {
   it('saves compare-and-set', () => {
     const { s } = open();
     s.createGame('abc', session(0), 'p', 'g');
-    expect(s.saveGame('abc', 1, session(1))).toBe(2);
-    expect(s.saveGame('abc', 1, session(2))).toBeNull(); // stale
+    expect(s.saveGame('abc', 1, session(1))).toEqual({ ok: true, version: 2 });
+    expect(s.saveGame('abc', 1, session(2))).toEqual({ ok: false, reason: 'conflict' }); // stale
     expect(s.getGame('abc')!.data).toEqual(session(1));
-    expect(s.saveGame('abc', 2, session(3))).toBe(3);
+    expect(s.saveGame('abc', 2, session(3))).toEqual({ ok: true, version: 3 });
   });
 
   it('claims an unprotected game once', () => {
@@ -149,5 +150,131 @@ describe('replay history', () => {
     s.createGame('abc', session(0), 'p', 'g');
     for (let v = 1; v < 70; v++) s.saveGame('abc', v, session(v));
     expect(s.historyStates('abc', Array.from({ length: 70 }, (_, i) => i + 1))).toHaveLength(60);
+  });
+});
+
+/** A session whose game has (or hasn't) ended, with a summary like the app writes. */
+const gameSession = (gameId: string, rolls: number, ended = false) => ({
+  state: {
+    gameId, rolls, ledger: [{ id: `${gameId}-${rolls}` }],
+    ...(ended ? { ended: { at: 1_700_000_000_000 + rolls, winner: 0, summary: { game: 'catan', endedAt: 1_700_000_000_000 + rolls, winner: 0, players: [] } } } : {}),
+  },
+  history: [],
+});
+
+describe('finished games', () => {
+  it('can no longer be changed', () => {
+    const { s } = open();
+    s.createGame('abc', gameSession('g1', 0), 'p', 'g');
+    expect(s.saveGame('abc', 1, gameSession('g1', 5, true))).toEqual({ ok: true, version: 2 });
+    expect(s.getGame('abc')).toMatchObject({ archived: false });
+    expect(s.getGame('abc')!.ended_at).toBe(1_700_000_000_005);
+    // Same game again (an undo, a stale device): refused.
+    expect(s.saveGame('abc', 2, gameSession('g1', 4))).toEqual({ ok: false, reason: 'ended' });
+    expect(s.saveGame('abc', 2, gameSession('g1', 5, true))).toEqual({ ok: false, reason: 'ended' });
+    expect(s.getGame('abc')!.version).toBe(2);
+  });
+
+  it('a new game replaces it in place, and the finished one is kept with its replay history', () => {
+    const { s } = open();
+    s.createGame('abc', gameSession('g1', 0), 'p', 'g', 'grp');
+    s.saveGame('abc', 1, gameSession('g1', 3));
+    s.saveGame('abc', 2, gameSession('g1', 5, true));
+    expect(s.historyVersions('abc').map((v) => v.v)).toEqual([1, 2, 3]);
+
+    expect(s.saveGame('abc', 3, gameSession('g2', 0))).toEqual({ ok: true, version: 4 });
+    const live = s.getGame('abc')!;
+    expect(live).toMatchObject({ version: 4, archived: false, ended_at: null, group_id: 'grp' });
+    expect((live.data as { state: { gameId: string } }).state.gameId).toBe('g2');
+    expect(s.historyVersions('abc').map((v) => v.v)).toEqual([4]); // the live record starts afresh
+
+    const games = s.listGroupGames('grp');
+    expect(games).toHaveLength(2);
+    const old = games.find((g) => g.archived)!;
+    expect(old).toMatchObject({ archived: true, endedAt: 1_700_000_000_005 });
+    expect((old.summary as { game: string }).game).toBe('catan');
+    expect(old.id).not.toBe('abc');
+    // The archived record is the finished game, intact, with every saved version for replay.
+    const archived = s.getGame(old.id)!;
+    expect((archived.data as { state: { gameId: string; ended?: unknown } }).state).toMatchObject({ gameId: 'g1' });
+    expect(archived.password_hash).toBe('p');
+    expect(archived.gm_hash).toBe('g');
+    expect(s.historyVersions(old.id).map((v) => v.v)).toEqual([1, 2, 3]);
+    expect(s.historyStates(old.id, [3])).toHaveLength(1);
+    // And it can never be written to.
+    expect(s.saveGame(old.id, archived.version, gameSession('g3', 0))).toEqual({ ok: false, reason: 'ended' });
+  });
+
+  it('an unfinished game is replaced in place without archiving anything', () => {
+    const { s } = open();
+    s.createGame('abc', gameSession('g1', 0), 'p', 'g', 'grp');
+    expect(s.saveGame('abc', 1, gameSession('g2', 0))).toEqual({ ok: true, version: 2 });
+    expect(s.listGroupGames('grp')).toHaveLength(1);
+  });
+
+  it('a stale save cannot archive anything', () => {
+    const { s } = open();
+    s.createGame('abc', gameSession('g1', 0), 'p', 'g', 'grp');
+    s.saveGame('abc', 1, gameSession('g1', 5, true));
+    expect(s.saveGame('abc', 1, gameSession('g2', 0))).toEqual({ ok: false, reason: 'conflict' });
+    expect(s.listGroupGames('grp')).toHaveLength(1);
+  });
+});
+
+describe('groups', () => {
+  it('creates a group with permanent players, kept even when archived', () => {
+    const { s } = open();
+    expect(s.createGroup('grp', 'Friday night', 'hash')).toBe(true);
+    expect(s.createGroup('grp', 'Other', 'hash')).toBe(false);
+    expect(s.getGroup('grp')).toMatchObject({ name: 'Friday night', gm_hash: 'hash' });
+    s.addMember('grp', { id: 'm1', name: 'Ann', color: '#d33' });
+    s.addMember('grp', { id: 'm2', name: 'Bo', color: '#36c' });
+    expect(s.updateMember('grp', 'm2', { name: 'Bob', archived: true })).toBe(true);
+    expect(s.updateMember('grp', 'nope', { name: 'X' })).toBe(false);
+    expect(s.listMembers('grp')).toEqual([
+      { id: 'm1', name: 'Ann', color: '#d33', archived: false },
+      { id: 'm2', name: 'Bob', color: '#36c', archived: true },
+    ]);
+    expect(s.listMembers('other')).toEqual([]);
+    expect(s.getGroup('nope')).toBeNull();
+  });
+
+  it('lists a group\'s games, finished ones by when they ended', () => {
+    const { s } = open();
+    s.createGame('one', gameSession('a', 0), 'p', 'g', 'grp');
+    s.createGame('two', gameSession('b', 0), 'p', 'g', 'grp');
+    s.createGame('solo', gameSession('c', 0), 'p', 'g');
+    s.saveGame('one', 1, gameSession('a', 9, true));
+    const games = s.listGroupGames('grp');
+    expect(games.map((x) => x.id).sort()).toEqual(['one', 'two']);
+    expect(games.find((x) => x.id === 'one')!.endedAt).not.toBeNull();
+    expect(games.find((x) => x.id === 'two')!.endedAt).toBeNull();
+  });
+
+  it('games made without a group have none', () => {
+    const { s } = open();
+    s.createGame('abc', gameSession('a', 0), 'p', 'g');
+    expect(s.getGame('abc')).toMatchObject({ group_id: null, ended_at: null, archived: false });
+  });
+});
+
+describe('upgrading an existing database', () => {
+  it('adds the group and finished-game columns without touching saved games', () => {
+    const dir = path.join(mkdtempSync(path.join(tmpdir(), 'hexledger-old-')), 'data');
+    dirs.push(dir);
+    mkdirSync(dir, { recursive: true });
+    // The tables exactly as the previous release created them, with a game already in it.
+    const old = new DatabaseSync(path.join(dir, 'game-ledger.db'));
+    old.exec(`
+      CREATE TABLE games (id TEXT PRIMARY KEY, version INTEGER NOT NULL, data TEXT, password_hash TEXT, gm_hash TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE TABLE game_history (game_id TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, last_entry TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (game_id, version));
+    `);
+    old.prepare('INSERT INTO games VALUES (?, ?, ?, ?, ?, ?, ?)').run('keep', 7, JSON.stringify(session(3)), 'p', 'g', 1, 2);
+    old.close();
+
+    const s = openDb(dir);
+    stores.push(s);
+    expect(s.getGame('keep')).toMatchObject({ version: 7, data: session(3), group_id: null, ended_at: null, archived: false });
+    expect(s.saveGame('keep', 7, session(4))).toEqual({ ok: true, version: 8 });
   });
 });

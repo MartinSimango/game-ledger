@@ -4,6 +4,7 @@ import {
   skipTurn, swapBlanks,
 } from '../engine/scrabble/actions';
 import { previewFor, renderPreview, renderScrabbleBoard, activePlayer, newScrabbleUI, type ScrabbleUI } from './scrabble';
+import { withSummary } from '../groups/summary';
 import type { GameState } from '../types';
 
 export interface ScrabbleContext {
@@ -194,7 +195,7 @@ export function handleScrabbleAction(d: { [key: string]: string | undefined }, c
     case 'sb-confirm-end': {
       if (!ui.end) return true;
       const left = ui.end.racks.map(rackValue);
-      ctx.update(finishScrabble(state, left, ui.end.out));
+      ctx.update(withSummary(finishScrabble(state, left, ui.end.out)));
       ui.end = null;
       reset(ui);
       ctx.render();
