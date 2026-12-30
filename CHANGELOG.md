@@ -1,3 +1,10 @@
+## [0.12.0](https://github.com/MartinSimango/game-ledger/compare/v0.11.0...v0.12.0) (2026-12-30)
+
+### Features
+
+* desktop apps for macOS, Windows and Linux ([c3b749d](https://github.com/MartinSimango/game-ledger/commit/c3b749d58b26f34d2aceb45952767d106ca67973))
+* run the sync server on Rust instead of Node ([b61d309](https://github.com/MartinSimango/game-ledger/commit/b61d309adf4143573f193036075497b2bcd24472))
+
 ## [0.11.0](https://github.com/MartinSimango/game-ledger/compare/v0.10.0...v0.11.0) (2026-12-29)
 
 ### Features
