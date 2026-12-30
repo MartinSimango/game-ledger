@@ -89,8 +89,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: installers
-          merge-multiple: true
+          path: built
 
       - name: Upload to the release
         env:
@@ -98,7 +97,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version || needs.release.outputs.new_release_version }}
         run: |
+          mkdir installers
+          # Names without a version, so releases/latest/download/<name> always works (see site/index.html).
+          take() { find built -type f -name "$1" -exec mv {} "installers/$2" \; ; test -s "installers/$2"; }
+          take '*.dmg' Game-Ledger-macOS.dmg
+          take '*-setup.exe' Game-Ledger-Windows-setup.exe
+          take '*.AppImage' Game-Ledger-Linux.AppImage
+          take '*.deb' Game-Ledger-Linux.deb
           cd installers
-          for f in *\ *; do [ -e "$f" ] && mv "$f" "${f// /-}"; done
           sha256sum -- * > SHA256SUMS.txt
           gh release upload "v$VERSION" --clobber -- *
