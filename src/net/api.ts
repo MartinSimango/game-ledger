@@ -1,4 +1,4 @@
-/** Typed calls to the sync server (server/index.ts). All paths are relative so any base URL works. */
+/** Typed calls to the sync server (crates/server/src/routes.rs). All paths are relative so any base URL works. */
 import type { Session } from '../engine/actions';
 import type { GameState, GameSummary, Member } from '../types';
 

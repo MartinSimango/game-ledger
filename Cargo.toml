@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/server"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/MartinSimango/game-ledger"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+# Password hashing is far too slow without optimisation, even for development.
+[profile.dev.package."*"]
+opt-level = 3

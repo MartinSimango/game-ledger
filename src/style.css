@@ -670,6 +670,9 @@ input[type='password'] { font: inherit; color: var(--ink); background: #fffaf0; 
 .modal { position: relative; width: min(420px, 100%); background: var(--paper); border-radius: 20px; padding: 1.4rem 1.4rem 1.2rem; box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.6); animation: rise 0.3s both; }
 .modal-title { font: 800 1.5rem var(--display); color: var(--ink); letter-spacing: 0; text-transform: none; margin: 0 0 0.2rem; }
 .modal .muted { margin: 0 0 0.9rem; font-size: 0.88rem; }
+.modal.confirm { position: fixed; margin: auto; border: 0; color: var(--ink); }
+.modal.confirm::backdrop { background: rgba(5, 15, 20, 0.6); backdrop-filter: blur(3px); }
+.confirm-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
 .modal-close { position: absolute; top: 0.6rem; right: 0.7rem; border: 0; background: transparent; font-size: 1.6rem; line-height: 1; color: var(--ink-soft); }
 .qr { width: min(260px, 70vw); aspect-ratio: 1; margin: 0 auto 0.9rem; border-radius: 12px; background: #fffaf0; padding: 0.4rem; box-shadow: inset 0 0 0 1px var(--paper-edge); }
 .qr svg { width: 100%; height: 100%; display: block; }

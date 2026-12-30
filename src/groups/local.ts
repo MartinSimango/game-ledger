@@ -1,6 +1,6 @@
 /**
  * Groups for the one-device version (no sync server): their permanent players and finished games,
- * kept in this browser. With a sync server, groups live on the server instead (see server/db.ts).
+ * kept in this browser. With a sync server, groups live on the server instead (see crates/server/src/db.rs).
  */
 import type { Session } from '../engine/actions';
 import { local } from '../store';

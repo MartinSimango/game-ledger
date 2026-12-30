@@ -11,25 +11,23 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:sync": "concurrently -k -n sync,app -c green,cyan \"PORT=3099 HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --port 5199\"",
-    "dev:lan": "concurrently -k -n sync,app -c green,cyan \"GAME_LEDGER_DATA_DIR=$HOME/.game-ledger-dev PORT=3099 PUBLIC_PORT=5001 HOST=127.0.0.1 node --watch server/index.ts\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --host 0.0.0.0 --port 5001 --strictPort\"",
-    "build": "tsc --noEmit && tsc -p server && vite build",
-    "start": "npm run build && STATIC_DIR=dist PORT=5173 HOST=0.0.0.0 node server/index.ts",
-    "server": "node server/index.ts",
+    "dev:sync": "concurrently -k -n sync,app -c green,cyan \"PORT=3099 HOST=127.0.0.1 npm run server\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --port 5199\"",
+    "dev:lan": "concurrently -k -n sync,app -c green,cyan \"GAME_LEDGER_DATA_DIR=$HOME/.game-ledger-dev PORT=3099 PUBLIC_PORT=5001 HOST=127.0.0.1 npm run server\" \"SYNC=1 SYNC_TARGET=http://127.0.0.1:3099 vite --host 0.0.0.0 --port 5001 --strictPort\"",
+    "build": "tsc --noEmit && vite build",
+    "start": "npm run build && STATIC_DIR=dist PORT=5173 HOST=0.0.0.0 cargo run --release -p game-ledger-server",
+    "server": "cargo run -p game-ledger-server",
     "preview": "vite preview",
     "test": "vitest run",
-    "import:postgres": "node scripts/import-postgres.ts"
+    "test:api": "cargo build -p game-ledger-server && vitest run --config vitest.api.config.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/three": "^0.188.0",
     "concurrently": "^10.1.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
-    "vitest": "^5.1.2",
-    "pg": "^8.23.1"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

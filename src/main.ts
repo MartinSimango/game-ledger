@@ -58,6 +58,7 @@ import { newGroupUI, renderGroup, renderGroupPassword, type GroupData } from './
 import {
   type PreviousGame, renderClaim, renderGroupChooser, renderHome, renderJoin, renderJoinPassword, renderLoading, renderPrevious, renderWho,
 } from './ui/home';
+import { ask, type Question } from './ui/confirm';
 import { copyText, fillQr, inviteLink, renderInvite } from './ui/invite';
 import {
   renderBackupBanner,
@@ -1353,7 +1354,17 @@ async function rewindToReplay() {
   const past = replayState(index);
   const entry = session.state.ledger?.[index];
   if (!past || !entry) return;
-  if (!confirm(`Rewind the game to this point?\n\n"${entryText(entry, session.state.players)}"\n\nEverything after it is taken off the board. The ledger keeps a record, and Undo brings it all back.`)) return;
+  const gameId = session.state.gameId;
+  const sure = await ask({
+    title: 'Rewind the game to this point?',
+    text: [
+      `“${entryText(entry, session.state.players)}”`,
+      'Everything after it is taken off the board. The ledger keeps a record, and Undo brings it all back.',
+    ],
+    yes: 'Rewind',
+  });
+  // Another device may have changed the game while the question was open.
+  if (!sure || !session || !canEdit() || gameEnded(session.state) || session.state.gameId !== gameId) return;
   const restored = addEntries({ ...cloneState(past), ledger: session.state.ledger ?? [] }, [
     { kind: 'rewind', text: `Game rewound to entry ${index + 1}: ${entryText(entry, session.state.players)}` },
   ]);
@@ -2023,6 +2034,15 @@ const scrabbleCtx: ScrabbleContext = {
   redraw3d: () => redraw3dScrabble(),
 };
 
+const CLEAR_BOARD: Question = { title: 'Start a new game?', text: ['The current board will be cleared.'], yes: 'Start new game' };
+
+/** Ask, then run the same action again as confirmed. Running it again uses the game as it is by then. */
+function askFirst(d: ActionData, question: Question) {
+  void ask(question).then((yes) => {
+    if (yes) runAction({ ...d, confirmed: '1' });
+  });
+}
+
 /** Everything a tap can do, keyed by data-action. The 3D board calls this too. */
 function runAction(d: ActionData) {
 
@@ -2051,7 +2071,13 @@ function runAction(d: ActionData) {
       if (!app.online) {
         // One device holds one game: starting another replaces the one in progress.
         const current = loadSession();
-        if (current && !gameEnded(current.state) && !confirm('You have a game in progress on this device. Starting a new one replaces it.\n\nPress Cancel to go back and resume it instead.')) return;
+        if (current && !gameEnded(current.state) && !d.confirmed) {
+          return askFirst(d, {
+            title: 'Start a new game?',
+            text: ['You have a game in progress on this device. Starting a new one replaces it.', 'Press Cancel to go back and resume it instead.'],
+            yes: 'Start new game',
+          });
+        }
       }
       setup.groupId = group;
       setup.joinPassword = suggestPassword();
@@ -2092,7 +2118,7 @@ function runAction(d: ActionData) {
       if (!grp.data) return;
       if (grp.data.local) {
         const current = loadSession();
-        if (current && !gameEnded(current.state) && !confirm('Start a new game? The current board will be cleared.')) return;
+        if (current && !gameEnded(current.state) && !d.confirmed) return askFirst(d, CLEAR_BOARD);
       }
       setup.groupId = grp.data.id;
       app.restarting = false;
@@ -2231,6 +2257,7 @@ function runAction(d: ActionData) {
 
     case 'new-game':
       if (app.archived) break;
+      if (!app.online && !gameEnded(state) && !d.confirmed) return askFirst(d, CLEAR_BOARD);
       setup.game = state.game ?? 'catan';
       setup.layout = state.layout;
       setup.count = state.players.length;
@@ -2241,7 +2268,6 @@ function runAction(d: ActionData) {
       if (app.online) {
         app.restarting = true;
       } else {
-        if (!gameEnded(state) && !confirm('Start a new game? The current board will be cleared.')) return;
         session = null;
         persist();
       }
@@ -2340,7 +2366,13 @@ function runAction(d: ActionData) {
     case 'restore-backup': {
       const backup = loadBackup();
       if (!backup) { ui.backup = null; break; }
-      if (!confirm(`Replace the current game with this device's backup (${describe(backup)}) on every connected device?`)) return;
+      if (!d.confirmed) {
+        return askFirst(d, {
+          title: 'Bring back the backup?',
+          text: [`This replaces the current game with this device's backup (${describe(backup)}) on every connected device.`],
+          yes: 'Replace the game',
+        });
+      }
       // Undo stays available: the game being replaced becomes the previous step.
       session = { state: backup.state, history: [...backup.history, session.state].slice(-50), future: [] };
       persist();
