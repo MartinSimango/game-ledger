@@ -39,7 +39,7 @@ In a SQLite file called `game-ledger.db`, in the folder `io.github.martinsimango
 | Windows | `%LOCALAPPDATA%` |
 | Linux | `~/.local/share` |
 
-This is separate from the games of a server started with `npm start` (`~/.game-ledger`). To bring those into the app, quit both, then copy everything in `~/.game-ledger` into the app's `games` folder. That **replaces** any games already in the app. Afterwards, join your game with its code and enter the game-master password to take control again.
+This is separate from the games of a server started with `npm start` (`~/.game-ledger`). To bring those into the app, quit both, move everything out of the app's `games` folder, then copy everything in `~/.game-ledger` into it. The copied games **take the place** of any already in the app; don't mix files from the two. Afterwards, join your game with its code and enter the game-master password to take control again.
 
 ## Build it yourself
 
