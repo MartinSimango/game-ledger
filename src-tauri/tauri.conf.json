@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Game Ledger",
+  "version": "../package.json",
+  "identifier": "io.github.martinsimango.game-ledger",
+  "build": {
+    "beforeDevCommand": { "script": "npm run build:desktop", "wait": true },
+    "beforeBuildCommand": "npm run build:desktop",
+    "frontendDist": "../dist-desktop"
+  },
+  "app": {
+    "windows": [],
+    "security": { "csp": null, "capabilities": [] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "nsis", "deb", "appimage"],
+    "category": "Utility",
+    "shortDescription": "A ledger for in-person games",
+    "longDescription": "Writes down every roll, build and word of the game on your table, keeps the score, and lets everyone follow on their own phone.",
+    "homepage": "https://github.com/MartinSimango/game-ledger",
+    "license": "MIT",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "signingIdentity": "-" }
+  }
+}

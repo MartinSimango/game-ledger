@@ -9,6 +9,13 @@ on:
       - completed
     branches:
       - main
+  # Build the installers again for a release that already exists.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to build installers for, e.g. 0.12.0
+        required: true
+        type: string
 
 concurrency:
   group: release
@@ -57,3 +64,41 @@ jobs:
           extra_plugins: |
             @semantic-release/changelog
             @semantic-release/git
+
+  desktop:
+    name: Desktop
+    needs: release
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+      needs.release.outputs.new_release_published == 'true')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yaml
+    with:
+      version: ${{ inputs.version || needs.release.outputs.new_release_version }}
+
+  # Only once every system has built, so a release never has some installers missing.
+  installers:
+    name: Attach the installers
+    needs: [release, desktop]
+    if: ${{ !cancelled() && needs.desktop.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version || needs.release.outputs.new_release_version }}
+        run: |
+          cd installers
+          for f in *\ *; do [ -e "$f" ] && mv "$f" "${f// /-}"; done
+          sha256sum -- * > SHA256SUMS.txt
+          gh release upload "v$VERSION" --clobber -- *

@@ -59,7 +59,7 @@ async function startServer(prepare?: (dataDir: string) => void, env: Record<stri
   return {
     port, base, dir,
     stop: () => new Promise((resolve) => {
-      const done = () => { rmSync(dir, { recursive: true, force: true }); resolve(); };
+      const done = () => { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); resolve(); };
       if (child.exitCode !== null) return done();
       child.on('exit', done);
       child.kill('SIGKILL');

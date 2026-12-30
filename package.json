@@ -18,9 +18,13 @@
     "server": "cargo run -p game-ledger-server",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:api": "cargo build -p game-ledger-server && vitest run --config vitest.api.config.ts"
+    "test:api": "cargo build -p game-ledger-server && vitest run --config vitest.api.config.ts",
+    "build:desktop": "tsc --noEmit && vite build --outDir dist-desktop --emptyOutDir",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
     "@types/three": "^0.188.0",

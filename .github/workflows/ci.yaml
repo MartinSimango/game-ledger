@@ -33,3 +33,43 @@ jobs:
 
       - name: Typecheck and build
         run: npm run build
+
+  server:
+    name: Sync server (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: npm ci
+
+      - name: Format and lint
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: API contract tests
+        run: npm run test:api
+
+  # Pull requests only: installers for a release are built by release.yaml.
+  desktop:
+    name: Desktop
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/desktop.yaml

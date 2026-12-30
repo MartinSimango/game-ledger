@@ -10,9 +10,9 @@ export interface Question {
 }
 
 /**
- * Ask before doing something that can't simply be taken back. Used instead of the browser's own
- * `confirm()`, which the desktop app's web view doesn't show. The dialog sits outside the app's root,
- * so a live update redrawing the page underneath leaves it alone.
+ * Ask before doing something that can't simply be taken back. Never use the browser's own
+ * `confirm()`: in the desktop app it returns a promise, which counts as "yes" without asking anyone.
+ * The dialog sits outside the app's root, so a live update redrawing the page underneath leaves it alone.
  */
 export function ask(q: Question): Promise<boolean> {
   return new Promise((resolve) => {

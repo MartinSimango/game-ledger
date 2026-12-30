@@ -6,6 +6,8 @@ Game Ledger is an in-person companion for games like Catan and Scrabble. It sits
 
 **▶ Use it now: https://martinsimango.github.io/game-ledger/**. No install, no account, works on your phone.
 
+**💻 Play together: [get the desktop app](docs/DESKTOP.md)** for Mac, Windows or Linux. It hosts the game, and everyone follows on their own phone.
+
 In-person play is the whole point: the screen is a notepad beside the board, not a replacement for it. Turning the board and the 3D view are there so each person can see it from where they sit. It **doesn't track anyone's hand, rack or the bag**: those stay secret at the table, so the ledger records what happened, not what's hidden.
 
 ## Contents
@@ -41,7 +43,7 @@ A group is the people you play with regularly, like your family or your Friday n
 
 ## Run it locally
 
-Requires Node 18+ (Node 22.13+ for the sync server, which uses Node's built-in SQLite).
+Requires Node 20.19+ or 22.12+. The sync server also needs [Rust](https://rustup.rs).
 
 ```bash
 git clone https://github.com/MartinSimango/game-ledger.git
@@ -55,11 +57,13 @@ To use your local copy on a phone, run `npm run dev -- --host` and open the addr
 ```bash
 npm test             # unit tests (Vitest)
 npm run build        # type-check + production build into dist/
+cargo test           # the sync server's unit tests
+npm run test:api     # the sync server's API, tested from the outside
 ```
 
 ### Play together on your local network
 
-No Docker or database service needed: games are saved in a SQLite file, using the SQLite built into Node.
+The easiest way is the [desktop app](docs/DESKTOP.md). To run the server yourself, you need Node and Rust, but no Docker or database service: games are saved in a SQLite file. The first start takes a few minutes while Rust builds the server.
 
 ```bash
 npm start            # production build + server on port 5173
@@ -72,9 +76,9 @@ Open `http://<this computer's IP>:5173` (on macOS, `ipconfig getifaddr en0` prin
 - Passwords are stored salted and hashed (scrypt), and repeated wrong guesses are slowed down. Passwords are optional for a game or a group; one without a password can be changed by anyone who knows its code, so skip them only at your own table. The connection is plain HTTP, so it's meant for your own Wi-Fi at the table, not the internet.
 - The password in an invite link sits after `#`, so it's never sent to the server or written to its logs, and it's removed from the address bar once you've joined.
 - Games saved before game masters existed show **Become the game master** the first time they're opened: set the two passwords and carry on with the same board.
-- **Coming from the Postgres version?** With the old database container still running, stop the server and run `npm run import:postgres -- postgres://settlers:settlers@127.0.0.1:5434/settlers`. It copies every game and its replay history into the SQLite file, and refuses to write into a folder that already has games.
+- **Coming from the Postgres version?** Import your games with [v0.11.0](https://github.com/MartinSimango/game-ledger/tree/v0.11.0#play-together-on-your-local-network), the last version with the import command, then carry on with this one. It uses the same SQLite file.
 
-**Trying changes on other devices:** `npm run dev:lan` runs a dev server at `http://<this computer's IP>:5001` with live reload and its **own database** (`~/.game-ledger-dev`), so it can run alongside the real game on 5173 without touching it. Pages on 5001 reload whenever the code changes. (Port 5000 is taken by macOS's AirPlay Receiver.)
+**Trying changes on other devices:** `npm run dev:lan` runs a dev server at `http://<this computer's IP>:5001` with live reload and its **own database** (`~/.game-ledger-dev`), so it can run alongside the real game on 5173 without touching it. Pages on 5001 reload whenever the app's code changes; restart the command after changing the server (`crates/server`). (Port 5000 is taken by macOS's AirPlay Receiver.)
 
 **Developing:** `npm run dev:sync` runs a separate dev server on `http://localhost:5199` with live reload, backed by its own sync server on port 3099. It never touches the LAN port, so code changes don't reload anyone's game. Set `GAME_LEDGER_DATA_DIR` to give it its own data folder.
 
