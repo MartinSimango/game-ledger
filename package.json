@@ -21,7 +21,8 @@
     "test:api": "cargo build -p game-ledger-server && vitest run --config vitest.api.config.ts",
     "build:desktop": "tsc --noEmit && vite build --outDir dist-desktop --emptyOutDir",
     "desktop:dev": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "build:site": "tsc --noEmit && vite build --outDir dist-site/play --emptyOutDir && node scripts/copy-site.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1",

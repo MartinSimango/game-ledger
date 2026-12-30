@@ -4,7 +4,7 @@
 
 Game Ledger is an in-person companion for games like Catan and Scrabble. It sits beside your real board, with your own dice, cards and tiles. It writes the game down and keeps the score, so nothing gets missed or miscounted, and anyone can open the ledger to settle "wait, did I get paid for that 8?" or "how many was that word?". The game can be **replayed** afterwards, board and all. The game master picks Catan or Scrabble when they start a game, and more games can be added later.
 
-**▶ Use it now: https://martinsimango.github.io/game-ledger/**. No install, no account, works on your phone.
+**▶ Use it now: https://martinsimango.github.io/game-ledger/play/**. No install, no account, works on your phone.
 
 **💻 Play together: [get the desktop app](docs/DESKTOP.md)** for Mac, Windows or Linux. It hosts the game, and everyone follows on their own phone.
 

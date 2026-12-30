@@ -1,6 +1,6 @@
 name: pages
 
-# Deploys the app to GitHub Pages after CI has passed on main.
+# Deploys the front page (site/), with the game at play/, to GitHub Pages after CI has passed on main.
 on:
   workflow_run:
     workflows:
@@ -46,13 +46,13 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run build
+      - run: npm run build:site
 
       - uses: actions/configure-pages@v5
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: dist-site
 
       - name: Deploy to GitHub Pages
         id: deployment
