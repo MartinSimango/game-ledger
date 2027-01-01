@@ -22,21 +22,20 @@ const sandMat = mat('#e6d3a3');
 const tokenSideMat = mat('#d8c8a4');
 const unsetMat = mat('#efe5cc', { transparent: true, opacity: 0.55 });
 
-/** Tile materials, so every tile of a terrain shares one (the rolled ones get a glowing copy). */
+/** Tile materials, so every tile of a terrain shares one. */
 const tileMats = new Map<string, THREE.MeshStandardMaterial>();
-export function tileMaterial(terrain: Terrain | null, glow: boolean): THREE.Material {
+export function tileMaterial(terrain: Terrain | null): THREE.Material {
   if (!terrain) return unsetMat;
-  const key = `${terrain}:${glow}`;
-  let m = tileMats.get(key);
+  let m = tileMats.get(terrain);
   if (!m) {
-    m = mat(TERRAIN_STYLE[terrain].fill, glow ? { emissive: new THREE.Color('#ffcf5a'), emissiveIntensity: 0.65 } : {});
-    tileMats.set(key, m);
+    m = mat(TERRAIN_STYLE[terrain].fill);
+    tileMats.set(terrain, m);
   }
   return m;
 }
 
-export function tileMesh(terrain: Terrain | null, glow: boolean): THREE.Mesh {
-  const m = new THREE.Mesh(shared.tile, tileMaterial(terrain, glow));
+export function tileMesh(terrain: Terrain | null): THREE.Mesh {
+  const m = new THREE.Mesh(shared.tile, tileMaterial(terrain));
   m.position.y = TILE_TOP / 2;
   m.castShadow = true;
   m.receiveShadow = true;
@@ -47,6 +46,19 @@ export function beachMesh(): THREE.Mesh {
   const m = new THREE.Mesh(shared.beach, sandMat);
   m.position.y = BEACH_TOP / 2;
   m.receiveShadow = true;
+  return m;
+}
+
+const haloMat = new THREE.MeshBasicMaterial({ color: '#ffd76a' });
+const haloGeos = new Map<number, THREE.TorusGeometry>();
+
+/** A gold ring around something that's part of this roll: a number token or a collecting piece. */
+function halo(radius: number, y: number): THREE.Mesh {
+  let geo = haloGeos.get(radius);
+  if (!geo) haloGeos.set(radius, (geo = new THREE.TorusGeometry(radius, 1.6, 8, 32)));
+  const m = new THREE.Mesh(geo, haloMat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = y;
   return m;
 }
 
@@ -108,6 +120,7 @@ export function tokenMesh(n: number, look: TokenLook): THREE.Group {
   face.position.y = TILE_TOP + 2.5;
   face.userData.faceCamera = true;
   group.add(disc, face);
+  if (look === 'rolled') group.add(halo(HEX_SIZE * 0.4, TILE_TOP + 1.5));
   return group;
 }
 
@@ -227,22 +240,11 @@ function part(geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number
   return mesh;
 }
 
-const haloGeo = new THREE.TorusGeometry(12, 1.6, 8, 32);
-const haloMat = new THREE.MeshBasicMaterial({ color: '#ffd76a' });
-
-/** A gold ring on the ground around a piece that's collecting. */
-function halo(): THREE.Mesh {
-  const m = new THREE.Mesh(haloGeo, haloMat);
-  m.rotation.x = -Math.PI / 2;
-  m.position.y = 1;
-  return m;
-}
-
 export function settlementMesh(color: string, glow = false): THREE.Group {
   const g = new THREE.Group();
   const m = playerMat(color, glow);
   g.add(part(pieceGeo.houseBody, m, 0, 4, 0), part(pieceGeo.houseRoof, m, 0, 8, 0));
-  if (glow) g.add(halo());
+  if (glow) g.add(halo(12, 1));
   g.position.y = TILE_TOP;
   return g;
 }
@@ -253,7 +255,7 @@ export function cityMesh(color: string, glow = false): THREE.Group {
   const roof = part(pieceGeo.cityRoof, m, 4.5, 21, 0);
   roof.rotation.y = Math.PI / 4;
   g.add(part(pieceGeo.cityBody, m, 0, 4.5, 0), part(pieceGeo.cityTower, m, 4.5, 13.5, 0), roof);
-  if (glow) g.add(halo());
+  if (glow) g.add(halo(12, 1));
   g.position.y = TILE_TOP;
   return g;
 }

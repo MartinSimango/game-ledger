@@ -204,13 +204,13 @@ export class Board3D {
   private buildDynamic(state: GameState, view: View3D) {
     const geom = this.geom!;
     this.clear(this.dynamic);
-    // Tiles and tokens change look with each roll, so they live here (cheap: shared geometry).
+    // Tokens change look with each roll, so they live here (cheap: shared geometry).
     for (const hex of geom.hexes) {
       const tile = state.hexes[hex.id];
       const { x, z } = this.at(hex.cx, hex.cy);
       const robbed = state.robberHex === hex.id;
       const hit = view.highlightRoll !== null && tile.number === view.highlightRoll && !robbed;
-      const mesh = tileMesh(tile.terrain, hit);
+      const mesh = tileMesh(tile.terrain);
       mesh.position.x = x;
       mesh.position.z = z;
       this.dynamic.add(mesh);

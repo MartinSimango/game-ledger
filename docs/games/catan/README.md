@@ -68,7 +68,7 @@ Game Ledger sits beside your real Catan board, with your own dice and cards, and
 - **Or just type it:** on a keyboard, start typing the number and an entry box pops up with a preview of who collects what. `Enter` pays out, `Esc` cancels. Anything outside 2–12 is refused.
 - **Confirm before paying out** (on by default): tapping a number selects it, and **Confirm** or `Enter` pays it out. `Esc` cancels, so a mis-tap costs nothing. Switch it off to pay out on the first tap.
 - **Payout card:** shows what each player collects. Settlements get 1, cities get 2.
-- **Rolled number highlighted:** matching tokens turn gold and pulse, the hexes that pay and the settlements and cities collecting from them light up, and the rest of the board fades back.
+- **Rolled number highlighted:** matching number tokens turn gold and glow, as do the settlements and cities collecting from them. Tiles keep their own colours.
 - **Robber:** a hex with the robber on it pays nothing, and the payout card shows who it blocked. On a 7 you're asked to move the robber.
 - **Roll log:** what each roll paid out, plus a chart of how often each number has come up.
 
