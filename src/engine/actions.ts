@@ -114,18 +114,16 @@ export function setAllowDistanceBreak(state: GameState, allow: boolean): GameSta
 }
 
 /**
- * Empty vertex → settlement for `player`; settlement → city (keeps its owner); city → unchanged.
+ * Empty vertex → settlement for `player`; settlement → city (keeps its owner); city → removed.
  * A new settlement that breaks the distance rule is refused (state returned unchanged)
  * unless `state.allowDistanceBreak` is on.
  */
 export function placeBuilding(state: GameState, vertexKey: string, player: number): GameState {
   const existing = state.buildings[vertexKey];
-  if (existing?.type === 'city') return state;
   if (!existing && !state.allowDistanceBreak && violatesDistance(state, vertexKey)) return state;
   const next = clone(state);
-  next.buildings[vertexKey] = existing
-    ? { player: existing.player, type: 'city' }
-    : { player, type: 'settlement' };
+  if (existing?.type === 'city') delete next.buildings[vertexKey];
+  else next.buildings[vertexKey] = existing ? { player: existing.player, type: 'city' } : { player, type: 'settlement' };
   return lockOnBuild(next);
 }
 

@@ -29,7 +29,7 @@ export function tileMaterial(terrain: Terrain | null, glow: boolean): THREE.Mate
   const key = `${terrain}:${glow}`;
   let m = tileMats.get(key);
   if (!m) {
-    m = mat(TERRAIN_STYLE[terrain].fill, glow ? { emissive: new THREE.Color('#ffcf5a'), emissiveIntensity: 0.45 } : {});
+    m = mat(TERRAIN_STYLE[terrain].fill, glow ? { emissive: new THREE.Color('#ffcf5a'), emissiveIntensity: 0.65 } : {});
     tileMats.set(key, m);
   }
   return m;
@@ -208,9 +208,14 @@ const pieceGeo = {
   road: new THREE.BoxGeometry(1, 4, 5.2),
 };
 const playerMats = new Map<string, THREE.MeshStandardMaterial>();
-const playerMat = (color: string) => {
-  let m = playerMats.get(color);
-  if (!m) playerMats.set(color, (m = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 })));
+/** `glow`: the piece is collecting on the number just rolled. */
+const playerMat = (color: string, glow = false) => {
+  const key = `${color}:${glow}`;
+  let m = playerMats.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, ...(glow ? { emissive: color, emissiveIntensity: 0.45 } : {}) });
+    playerMats.set(key, m);
+  }
   return m;
 };
 
@@ -222,20 +227,33 @@ function part(geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number
   return mesh;
 }
 
-export function settlementMesh(color: string): THREE.Group {
+const haloGeo = new THREE.TorusGeometry(12, 1.6, 8, 32);
+const haloMat = new THREE.MeshBasicMaterial({ color: '#ffd76a' });
+
+/** A gold ring on the ground around a piece that's collecting. */
+function halo(): THREE.Mesh {
+  const m = new THREE.Mesh(haloGeo, haloMat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 1;
+  return m;
+}
+
+export function settlementMesh(color: string, glow = false): THREE.Group {
   const g = new THREE.Group();
-  const m = playerMat(color);
+  const m = playerMat(color, glow);
   g.add(part(pieceGeo.houseBody, m, 0, 4, 0), part(pieceGeo.houseRoof, m, 0, 8, 0));
+  if (glow) g.add(halo());
   g.position.y = TILE_TOP;
   return g;
 }
 
-export function cityMesh(color: string): THREE.Group {
+export function cityMesh(color: string, glow = false): THREE.Group {
   const g = new THREE.Group();
-  const m = playerMat(color);
+  const m = playerMat(color, glow);
   const roof = part(pieceGeo.cityRoof, m, 4.5, 21, 0);
   roof.rotation.y = Math.PI / 4;
   g.add(part(pieceGeo.cityBody, m, 0, 4.5, 0), part(pieceGeo.cityTower, m, 4.5, 13.5, 0), roof);
+  if (glow) g.add(halo());
   g.position.y = TILE_TOP;
   return g;
 }

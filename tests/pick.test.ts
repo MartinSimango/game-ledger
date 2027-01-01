@@ -28,10 +28,9 @@ describe('3D tap picking', () => {
     expect(CORNER_REACH).toBeLessThan(25); // corners are 50 apart: reach never covers two
   });
 
-  it('build mode skips cities (nothing more to build), like the 2D targets', () => {
+  it('build mode picks cities too, so a tap can remove them', () => {
     const s = placeBuilding(placeBuilding(base(), v.key, 0), v.key, 0);
-    const hit = pickTarget(v.x, v.y, 'build', s, g);
-    expect(hit?.action === 'vertex' && hit.key === v.key).toBe(false);
+    expect(pickTarget(v.x, v.y, 'build', s, g)).toEqual({ action: 'vertex', key: v.key });
   });
 
   it('roads mode picks the edge by its middle; off when roads are hidden', () => {

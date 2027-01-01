@@ -39,9 +39,8 @@ export function pickTarget(x: number, y: number, mode: Mode, state: GameState, g
     return hit ? { action: 'hex', hex: String(hit.item.id) } : null;
   }
   if (mode === 'build') {
-    // Every corner the 2D board offers: empty (too-close ones too: tapping explains why) or a settlement.
-    const corners = geom.vertices.filter((v) => state.buildings[v.key]?.type !== 'city');
-    const hit = nearest(corners, (v) => [v.x, v.y], x, y, CORNER_REACH);
+    // Every corner, as on the 2D board: empty (too-close ones too: tapping explains why) or built on.
+    const hit = nearest(geom.vertices, (v) => [v.x, v.y], x, y, CORNER_REACH);
     return hit ? { action: 'vertex', key: hit.item.key } : null;
   }
   if (mode === 'roads') {

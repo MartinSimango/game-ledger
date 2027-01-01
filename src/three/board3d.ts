@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { buildBoard, HEX_SIZE, isCoastal, type BoardGeom } from '../board/geometry';
 import { featureOn, violatesDistance } from '../engine/actions';
+import { litVertices } from '../engine/production';
 import type { GameState } from '../types';
 import { harborSpot, type Mode } from '../ui/board';
 import {
@@ -236,11 +237,12 @@ export class Board3D {
         this.dynamic.add(roadMesh(player.color, p.x, p.z, q.x, q.z));
       }
     }
+    const lit = litVertices(state, view.highlightRoll);
     for (const [key, b] of Object.entries(state.buildings)) {
       const v = geom.vertexByKey.get(key);
       const player = state.players[b.player];
       if (!v || !player) continue;
-      const piece = b.type === 'city' ? cityMesh(player.color) : settlementMesh(player.color);
+      const piece = (b.type === 'city' ? cityMesh : settlementMesh)(player.color, lit.has(key));
       const { x, z } = this.at(v.x, v.y);
       piece.position.x = x;
       piece.position.z = z;

@@ -53,7 +53,7 @@ The game's header shows the group next to the game, for example **SCRABBLE · TH
 
 Open the group's page (**Players & past games**) and choose the **Players** tab.
 
-- **Add** someone once, with a name and a colour. Names must be different from each other.
+- **Add** someone once, with a name and a favourite colour (Red, Blue, White, Orange, Green or Brown). Names must be different from each other. When you start a game they get that colour if no other permanent player has taken it, and you can change it for that game.
 - **Rename** or **recolour** them at any time with **Save**. Their past games and stats stay with them.
 - **Retire** someone who no longer plays. They disappear from the seat picker, but their past games and stats are kept, under **Retired players**. **Bring back** undoes it.
 - **Guests:** while setting up a game, a seat left as Guest shows **☆ Save as permanent** once it has a name. Tap it to add that person to the group and seat them as themselves.

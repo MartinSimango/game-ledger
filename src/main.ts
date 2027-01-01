@@ -87,7 +87,7 @@ import {
   handleScrabbleAction, handleScrabbleChange, handleScrabbleInput, handleScrabbleKey, type ScrabbleContext,
 } from './ui/scrabbleActions';
 import { renderStats } from './ui/stats';
-import { DEFAULT_NAMES, escapeHtml, PLAYER_COLORS } from './ui/theme';
+import { escapeHtml, seatColors, takeColor } from './ui/theme';
 
 const root = document.querySelector<HTMLDivElement>('#app')!;
 
@@ -120,8 +120,8 @@ const setup = {
   game: 'catan' as GameKind,
   layout: 'base' as LayoutId,
   count: 4,
-  names: [...DEFAULT_NAMES],
-  colors: [...PLAYER_COLORS],
+  names: Array<string>(6).fill(''),
+  colors: seatColors(),
   joinPassword: suggestPassword(),
   /** The group the new game belongs to (online), or null. */
   groupId: null as string | null,
@@ -1079,7 +1079,7 @@ function renderGame() {
   if (ui.view === 'view') {
     root.innerHTML = header + renderViewPage(state);
     animateSpin();
-    if (ui.dim === '3d' && glOk) sync3d(state, { mode: 'view', highlightRoll: null, myBest: me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [] });
+    if (ui.dim === '3d' && glOk) sync3d(state, { mode: 'view', highlightRoll: boardView().highlightRoll, myBest: me !== null ? playerOutlooks(state)[me]?.bestRolls ?? [] : [] });
     return;
   }
   if (ui.view === 'ledger') {
@@ -1479,9 +1479,13 @@ function readSetupForm(form: HTMLFormElement) {
   const count = Number(data.get('count') ?? setup.count);
   for (let i = 0; i < setup.count; i++) {
     const name = data.get(`name${i}`);
-    const color = data.get(`color${i}`);
     if (typeof name === 'string') setup.names[i] = name;
-    if (typeof color === 'string') setup.colors[i] = color;
+  }
+  // Compare with the colours the form was drawn with: a swap changes a second seat too.
+  const drawn = [...setup.colors];
+  for (let i = 0; i < setup.count; i++) {
+    const color = data.get(`color${i}`);
+    if (typeof color === 'string' && color !== drawn[i]) setup.colors = takeColor(setup.colors, i, color);
   }
   const pw = data.get('password');
   if (typeof pw === 'string') setup.joinPassword = pw;
@@ -1506,7 +1510,9 @@ function readSetupForm(form: HTMLFormElement) {
     const member = next ? setup.members.find((m) => m.id === next) : undefined;
     if (member && next !== prev) {
       setup.names[i] = member.name;
-      setup.colors[i] = member.color;
+      // Their own colour, unless another permanent player at the table already has it.
+      const held = setup.memberIds.some((id, j) => id && j !== i && j < setup.count && setup.colors[j] === member.color.toLowerCase());
+      if (!held) setup.colors = takeColor(setup.colors, i, member.color);
     }
   }
   if (form.querySelector('input[name="roads"]')) {
@@ -1560,7 +1566,7 @@ async function onSubmit(form: HTMLFormElement) {
       readSetupForm(form);
       const members = setup.groupId ? setup.memberIds : [];
       const players = Array.from({ length: setup.count }, (_, i) => ({
-        name: setup.names[i]?.trim() || DEFAULT_NAMES[i],
+        name: setup.names[i]?.trim() || `Player ${i + 1}`,
         color: setup.colors[i],
         ...(members[i] ? { memberId: members[i]! } : {}),
       }));
@@ -1691,12 +1697,13 @@ async function onSubmit(form: HTMLFormElement) {
     case 'member-edit': {
       const data = new FormData(form);
       const name = String(data.get('name') ?? '');
-      const color = String(data.get('color') ?? '#888888');
+      // Nothing is picked for a colour saved before the fixed set: leave it as it is.
+      const color = data.get('color')?.toString();
       const memberId = String(data.get('memberId') ?? '');
-      const gid = grp.data?.local ? null : grp.id;
+      const gid = grp.id;
       const res = form.id === 'member-add'
-        ? await changeMember({ add: { name, color } }, gid)
-        : await changeMember({ id: memberId, patch: { name, color } }, gid);
+        ? await changeMember({ add: { name, color: color ?? seatColors()[0] } }, gid)
+        : await changeMember({ id: memberId, patch: { name, ...(color ? { color } : {}) } }, gid);
       if (res) {
         grp.ui.notice = form.id === 'member-add' ? `${res.name} added.` : `${res.name} saved.`;
         await refreshGroupMembers();
@@ -2105,7 +2112,7 @@ function runAction(d: ActionData) {
     case 'group-open-game':
       return openPastGame(d.id ?? '');
     case 'member-archive': {
-      const res = (changeMember({ id: d.id ?? '', patch: { archived: d.archived === '1' } }, grp.data?.local ? null : grp.id));
+      const res = (changeMember({ id: d.id ?? '', patch: { archived: d.archived === '1' } }, grp.id));
       return void res.then(async (m) => {
         if (m) {
           grp.ui.notice = d.archived === '1' ? `${m.name} retired. Their past games and stats are kept.` : `${m.name} is back.`;
@@ -2261,7 +2268,8 @@ function runAction(d: ActionData) {
       setup.game = state.game ?? 'catan';
       setup.layout = state.layout;
       setup.count = state.players.length;
-      state.players.forEach((p, i) => { setup.names[i] = p.name; setup.colors[i] = p.color; });
+      state.players.forEach((p, i) => { setup.names[i] = p.name; });
+      setup.colors = seatColors(state.players.map((p) => p.color));
       setup.groupId = state.groupId ?? null;
       setup.memberIds = state.players.map((p) => p.memberId ?? null);
       setup.members = [];
@@ -2336,7 +2344,10 @@ function runAction(d: ActionData) {
       if (ui.mode === 'build') {
         if (!state.buildings[d.key!] && !state.allowDistanceBreak && violatesDistance(state, d.key!)) {
           ui.notice = 'Too close to another building. Tick "Allow distance-rule breaks" to place it anyway.';
-        } else update(placeBuilding(state, d.key!, ui.selectedPlayer));
+        } else {
+          update(placeBuilding(state, d.key!, ui.selectedPlayer));
+          if (state.buildings[d.key!]?.type === 'city') ui.notice = 'City removed. Undo to bring it back.';
+        }
       } else if (ui.mode === 'remove') update(removeBuilding(state, d.key!));
       noteLock(state);
       break;

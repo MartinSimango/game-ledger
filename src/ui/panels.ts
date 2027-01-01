@@ -10,7 +10,7 @@ import { harborLabel, type Mode } from './board';
 import type { LedgerFilter } from './ledger';
 import type { ScrabbleUI } from './scrabble';
 import { passwordFields } from './home';
-import { DEFAULT_NAMES, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
+import { colorPicker, escapeHtml, pips, PLAYER_COLORS, resIcon, resLabel, TERRAIN_STYLE } from './theme';
 
 export interface UIState {
   /** Scrabble board rotation on this device (degrees). */
@@ -131,10 +131,10 @@ export function renderSetup(layout: LayoutId, count: number, names: string[], co
     const guestName = (names[i] ?? '').trim();
     return `
     <div class="player-row-wrap" style="--i:${i}">
-      <label class="player-row">
-        <input type="color" name="color${i}" value="${colors[i] ?? PLAYER_COLORS[i]}" ${mine ? 'disabled' : ''} aria-label="Player ${i + 1} colour"/>
-        <input type="text" name="name${i}" value="${escapeHtml(names[i] ?? DEFAULT_NAMES[i])}" maxlength="16" ${mine ? 'readonly' : ''} aria-label="Player ${i + 1} name"/>
-      </label>
+      <div class="player-row">
+        <input type="text" name="name${i}" value="${escapeHtml(names[i] ?? '')}" placeholder="Player ${i + 1}" maxlength="16" ${mine ? 'readonly' : ''} aria-label="Player ${i + 1} name"/>
+        ${colorPicker(`color${i}`, colors[i] ?? PLAYER_COLORS[i], `Player ${i + 1} colour`, 'data-change="setup"')}
+      </div>
       ${hasGroup ? `<div class="member-pick">
         ${pickable.length ? `<select name="member${i}" data-change="setup" aria-label="Player ${i + 1} is">
           <option value="">Guest</option>
@@ -335,7 +335,7 @@ export function renderToolbar(state: GameState, ui: UIState): string {
   const modes: [Mode, string, string][] = [
     ...(locked ? [] : [['map', 'Edit map', mapHint] as [Mode, string, string]]),
     ...(started ? [
-      ['build', 'Build', 'Tap a corner: empty → settlement, settlement → city'],
+      ['build', 'Build', 'Tap a corner: settlement → city → nothing'],
       ...(roads ? [['roads', 'Roads', 'Tap an edge to lay a road for the chosen player · tap a road to take it away'] as [Mode, string, string]] : []),
       ['remove', 'Remove', roads ? 'Tap a building (city → settlement → gone) or a road' : 'Tap a building: city → settlement → gone'],
       ['robber', 'Robber', 'Tap a hex to move the robber'],

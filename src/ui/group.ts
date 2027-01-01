@@ -2,7 +2,7 @@
 import { headToHead, memberStats, type MemberStats } from '../groups/stats';
 import { GAME_NAMES } from '../games';
 import type { GameKind, GameSummary, Member } from '../types';
-import { escapeHtml } from './theme';
+import { colorPicker, escapeHtml, PLAYER_COLORS } from './theme';
 
 export interface GroupGameView {
   /** The game's id on the server, or its own id for games kept on this device. */
@@ -111,8 +111,8 @@ function renderPlayers(g: GroupData, ui: GroupUI): string {
     <li>
       <form id="member-edit" class="member-row">
         <input type="hidden" name="memberId" value="${escapeHtml(m.id)}"/>
-        <input type="color" name="color" value="${escapeHtml(m.color)}" aria-label="${escapeHtml(m.name)}’s colour"/>
         <input type="text" name="name" value="${escapeHtml(m.name)}" maxlength="16" aria-label="Name"/>
+        ${colorPicker('color', m.color, `${m.name}’s colour`)}
         <button type="submit" class="btn small">Save</button>
         <button type="button" class="btn small ghost" data-action="member-archive" data-id="${escapeHtml(m.id)}" data-archived="${m.archived ? '0' : '1'}">${m.archived ? 'Bring back' : 'Retire'}</button>
       </form>
@@ -123,16 +123,13 @@ function renderPlayers(g: GroupData, ui: GroupUI): string {
     <p class="muted small">Pick them when you start a game and their results are tracked across every game. Retiring someone hides them from the picker but keeps their history.</p>
     ${active.length ? `<ul class="member-list">${active.map(row).join('')}</ul>` : '<p class="muted">No players yet. Add the people you play with.</p>'}
     <form id="member-add" class="member-row member-add">
-      <input type="color" name="color" value="${suggestColor(g.members.length)}" aria-label="Colour"/>
       <input type="text" name="name" placeholder="Name" maxlength="16" autocomplete="off" required aria-label="New player’s name"/>
+      ${colorPicker('color', PLAYER_COLORS[g.members.length % PLAYER_COLORS.length], 'Colour')}
       <button type="submit" class="btn primary small">Add player</button>
     </form>
     ${archived.length ? `<details class="retired"><summary>Retired players (${archived.length})</summary><ul class="member-list">${archived.map(row).join('')}</ul></details>` : ''}
   </section>`;
 }
-
-const SWATCHES = ['#d33f2e', '#2f6fd0', '#e8912b', '#3f9a56', '#8a4fb8', '#17a2a8', '#c2547d', '#7a6a4f'];
-const suggestColor = (n: number) => SWATCHES[n % SWATCHES.length];
 
 // ── Stats ───────────────────────────────────────────────────────────────────
 

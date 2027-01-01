@@ -1,5 +1,6 @@
 import { HEX_SIZE, isCoastal, rotateBoard, type BoardGeom, type EdgeGeom } from '../board/geometry';
 import { featureOn, violatesDistance } from '../engine/actions';
+import { litVertices } from '../engine/production';
 import type { GameState, HarborKind } from '../types';
 import { escapeHtml, pips, TERRAIN_STYLE } from './theme';
 
@@ -182,12 +183,13 @@ export function renderBoard(state: GameState, view: BoardView): string {
   }
 
   // Buildings
+  const lit = litVertices(state, view.highlightRoll);
   for (const [key, b] of Object.entries(state.buildings)) {
     const v = geom.vertexByKey.get(key);
     const player = state.players[b.player];
     if (!v || !player) continue;
     const illegal = violatesDistance(state, key);
-    parts.push(`<g class="building${illegal ? ' illegal' : ''}" pointer-events="none" transform="translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})">
+    parts.push(`<g class="building${illegal ? ' illegal' : ''}${lit.has(key) ? ' lit' : ''}" pointer-events="none" transform="translate(${v.x.toFixed(1)} ${v.y.toFixed(1)})">
       <title>${escapeHtml(player.name)} ${b.type}${illegal ? ' (breaks distance rule)' : ''}</title>
       ${illegal ? '<circle class="illegal-ring" r="17"/>' : ''}
       <path d="${b.type === 'city' ? CITY : SETTLEMENT}" fill="${player.color}"/>
@@ -228,7 +230,7 @@ export function renderBoard(state: GameState, view: BoardView): string {
     for (const v of geom.vertices) {
       const occupied = state.buildings[v.key] !== undefined;
       const removable = view.mode === 'remove' && occupied;
-      const usable = view.mode === 'build' ? state.buildings[v.key]?.type !== 'city' : removable;
+      const usable = view.mode === 'build' || removable;
       if (!usable) continue;
       const tooClose = view.mode === 'build' && !occupied && !state.allowDistanceBreak && violatesDistance(state, v.key);
       parts.push(`<g class="vtx${occupied ? ' occupied' : ''}${tooClose ? ' too-close' : ''}" data-action="vertex" data-key="${v.key}">

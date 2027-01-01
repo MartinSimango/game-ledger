@@ -12,7 +12,7 @@ import {
   violatesDistance,
 } from '../src/engine/actions';
 import { buildBoard } from '../src/board/geometry';
-import { computeProduction } from '../src/engine/production';
+import { computeProduction, litVertices } from '../src/engine/production';
 import type { GameState, Terrain } from '../src/types';
 import { game, vertexOf } from './helpers';
 
@@ -52,6 +52,22 @@ describe('production', () => {
     const r = computeProduction(s, 8);
     expect(r.paid[0]).toMatchObject({ wood: 1, wheat: 0 });
     expect(r.blocked[0].wheat).toBe(1);
+  });
+
+  it('lights the buildings that collect on a roll, not robbed ones or a 7', () => {
+    const v = vertexOf('base', [0, 3, 4]);
+    const s = placeBuilding(setupBoard(), v, 0);
+    expect([...litVertices(s, 8)]).toEqual([v]);
+    expect(litVertices(moveRobber(moveRobber(s, 0), 3), 8)).toEqual(new Set([v])); // hex 0 still pays
+    expect(litVertices(moveRobber(s, 4), 5).size).toBe(0);
+    expect(litVertices(s, 7).size).toBe(0);
+    expect(litVertices(s, null).size).toBe(0);
+  });
+
+  it('a third tap takes the city off', () => {
+    const v = vertexOf('base', [0, 3, 4]);
+    const city = placeBuilding(placeBuilding(setupBoard(), v, 0), v, 0);
+    expect(placeBuilding(city, v, 1).buildings[v]).toBeUndefined();
   });
 
   it('a 7 pays nothing', () => {

@@ -38,3 +38,14 @@ export function computeProduction(state: GameState, roll: number): ProductionRes
 
   return { roll, paid, blocked };
 }
+
+/** Corners whose building collects on this roll: it touches a hex with that number and no robber. */
+export function litVertices(state: GameState, roll: number | null): Set<string> {
+  const geom = buildBoard(state.layout);
+  const pays = (id: number) => {
+    const hex = state.hexes[id];
+    return hex.number === roll && hex.terrain !== null && hex.terrain !== 'desert' && id !== state.robberHex;
+  };
+  if (roll === null || roll === 7) return new Set();
+  return new Set(Object.keys(state.buildings).filter((key) => geom.vertexByKey.get(key)?.hexIds.some(pays)));
+}
