@@ -1,3 +1,10 @@
+## [0.12.1](https://github.com/MartinSimango/game-ledger/compare/v0.12.0...v0.12.1) (2027-01-01)
+
+### Bug Fixes
+
+* glow the rolled numbers instead of the tiles ([bb6f6f1](https://github.com/MartinSimango/game-ledger/commit/bb6f6f1b8faf384743a22bb377ef601a5b3dac19))
+* light up payouts, tap to remove buildings, fixed player colours ([28e62cc](https://github.com/MartinSimango/game-ledger/commit/28e62ccbe43f8cc7d0dacab8c2a9d67e2d20d83f))
+
 ## [0.12.0](https://github.com/MartinSimango/game-ledger/compare/v0.11.0...v0.12.0) (2026-12-30)
 
 ### Features
